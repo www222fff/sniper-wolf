@@ -125,10 +125,13 @@ addEventListener('resize', resize);
 // ---------------------------------------------------------------- input
 const canvas = renderer.domElement;
 const locked = () => document.pointerLockElement === canvas;
+// Chrome rejects a re-lock for ~1 s after Esc; the next click simply tries again.
+const relock = () => { if (G.mode === 'playing' && !locked() && !MANUAL) canvas.requestPointerLock()?.catch?.(() => {}); };
 canvas.addEventListener('click', () => {
   if (kc.active) { endKillcam(); return; }
-  if (G.mode === 'playing' && !locked() && !MANUAL) canvas.requestPointerLock();
+  relock();
 });
+hud.pause.addEventListener('click', relock);
 document.addEventListener('pointerlockchange', () => {
   if (G.mode !== 'playing' || MANUAL) return;
   G.paused = !locked();
@@ -380,7 +383,7 @@ function startGame() {
   hud.hideTitle(); hud.hideGameOver(); hud.showPause(false); hud.playing(true);
   hud.setHint('右键开镜 · 滚轮变倍 · Shift 屏息');
   setTimeout(() => hud.setHint(''), 6000);
-  if (!MANUAL) canvas.requestPointerLock();
+  if (!MANUAL) canvas.requestPointerLock()?.catch?.(() => {});
 }
 function gameOver() {
   G.mode = 'over';
