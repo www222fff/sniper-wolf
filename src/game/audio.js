@@ -68,6 +68,37 @@ export class GameAudio {
       boltForward: this.click(ctx, [1100, 2600, 4300], 0.1, 1, true),
       boltDown: this.click(ctx, [2100, 3900, 6100], 0.045, 0.9),
       roundIn: this.click(ctx, [1500, 2900], 0.06, 0.7),
+      zoom: this.click(ctx, [3400, 5600], 0.018, 0.35),
+      casing: renderBuffer(ctx, 0.7, (d, sr, n) => {
+        // brass case bouncing on concrete: a few hits, each a set of inharmonic partials
+        const hits = [[0, 1], [0.13, 0.55], [0.22, 0.3], [0.27, 0.15]];
+        const partials = [3150, 4870, 7230, 9610];
+        for (let i = 0; i < n; i++) {
+          const t = i / sr;
+          let s = 0;
+          for (const [t0, a] of hits) {
+            if (t < t0) continue;
+            const u = t - t0;
+            for (let k = 0; k < partials.length; k++) s += a * Math.sin(2 * Math.PI * partials[k] * (1 + 0.02 * k) * u) * Math.exp(-u / (0.05 - k * 0.008)) / (k + 1);
+            s += a * noise() * Math.exp(-u / 0.002) * 0.6;
+          }
+          d[i] = s * 0.5;
+        }
+      }),
+      cloth: renderBuffer(ctx, 0.3, (d, sr, n) => {
+        let lp = 0;
+        for (let i = 0; i < n; i++) { const t = i / sr; lp += (noise() - lp) * 0.25; d[i] = (noise() - lp) * 0.35 * Math.sin(Math.PI * Math.min(1, t / 0.3)) ** 2; }
+      }),
+      roll: renderBuffer(ctx, 3.2, (d, sr, n) => {
+        // the shot rolling back off the mountains
+        let lp = 0, lp2 = 0;
+        for (let i = 0; i < n; i++) {
+          const t = i / sr;
+          lp += (noise() - lp) * 0.012; lp2 += (lp - lp2) * 0.05;
+          const env = Math.min(1, t / 0.4) * Math.exp(-t / 0.9) * (0.75 + 0.25 * Math.sin(t * 9.3) * Math.sin(t * 3.1));
+          d[i] = lp2 * env * 9;
+        }
+      }),
       flesh: renderBuffer(ctx, 0.25, (d, sr, n) => {
         let lp = 0, ph = 0;
         for (let i = 0; i < n; i++) { const t = i / sr; lp += (noise() - lp) * 0.08; ph += (2 * Math.PI * 95) / sr; d[i] = (lp * 2 + Math.sin(ph) * 0.8) * Math.exp(-t / 0.045); }
@@ -189,6 +220,7 @@ export class GameAudio {
     this.play('echo', { gain: 0.35, when: 0.62, rate: 0.9 });
     this.play('echo', { gain: 0.18, when: 1.35, rate: 0.8, pan: -0.4 });
     this.play('echo', { gain: 0.12, when: 2.1, rate: 0.75, pan: 0.5 });
+    this.play('roll', { gain: 0.5, when: 0.85, rate: 0.95 });
   }
 
   /** Impact heard from the bunker: delayed by the speed of sound, quieter with range. */

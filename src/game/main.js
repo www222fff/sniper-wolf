@@ -148,11 +148,15 @@ function look(dyaw, dpitch) {
 addEventListener('mousedown', (e) => {
   if (!locked() || G.paused) return;
   if (e.button === 0) fire();
-  if (e.button === 2) P.scoped = true;
+  if (e.button === 2) { if (!P.scoped) audio.play('cloth', { gain: 0.6 }); P.scoped = true; }
 });
 addEventListener('mouseup', (e) => { if (e.button === 2) P.scoped = false; });
 addEventListener('contextmenu', (e) => e.preventDefault());
-addEventListener('wheel', (e) => { if (P.scoped) P.zoomI = clamp(P.zoomI + (e.deltaY > 0 ? -1 : 1), 0, ZOOMS.length - 1); }, { passive: true });
+addEventListener('wheel', (e) => {
+  if (!P.scoped) return;
+  const z = clamp(P.zoomI + (e.deltaY > 0 ? -1 : 1), 0, ZOOMS.length - 1);
+  if (z !== P.zoomI) { P.zoomI = z; audio.play('zoom', { gain: 0.5 }); }
+}, { passive: true });
 addEventListener('keydown', (e) => {
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') P.shift = true;
   if (e.code === 'KeyR') reload();
@@ -459,6 +463,7 @@ function tick(rdt) {
   P.lookVX *= Math.exp(-rdt * 20); P.lookVY *= Math.exp(-rdt * 20);
   for (const e of ev) {
     audio.play(e, { gain: 0.7 });
+    if (e === 'boltBack') audio.play('casing', { gain: 0.45, when: 0.38, pan: 0.25, rate: 0.9 + Math.random() * 0.2 });
     if (e === 'boltForward' && P.mag > 0) P.chambered = true;
     if (e === 'reloadDone') { P.mag = 5; P.chambered = true; hud.setHint(''); }
   }

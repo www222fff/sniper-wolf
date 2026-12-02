@@ -18,7 +18,7 @@ function woodTexture() {
     const fine = n1(x * 0.9 + y * 37) * 0.15;
     const v = 0.55 + 0.25 * ss(-0.2, 1, ring) + fine;
     const o = (y * W + x) * 4;
-    img.data[o] = 120 * v + 40; img.data[o + 1] = 70 * v + 18; img.data[o + 2] = 38 * v + 8; img.data[o + 3] = 255;
+    img.data[o] = 92 * v + 26; img.data[o + 1] = 60 * v + 16; img.data[o + 2] = 38 * v + 9; img.data[o + 3] = 255;
   }
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
@@ -76,9 +76,9 @@ export function createRifle(renderer) {
   camera.add(lantern, moonFill);
   rifle.add(flashLight);
 
-  const steel = new THREE.MeshPhysicalMaterial({ color: 0x23272c, metalness: 0.92, roughness: 0.33, clearcoat: 0.25, clearcoatRoughness: 0.4 });
-  const black = new THREE.MeshPhysicalMaterial({ color: 0x121315, metalness: 0.5, roughness: 0.48, clearcoat: 0.2 });
-  const wood = new THREE.MeshPhysicalMaterial({ map: woodTexture(), roughness: 0.48, clearcoat: 0.45, clearcoatRoughness: 0.3 });
+  const steel = new THREE.MeshPhysicalMaterial({ color: 0x23272c, metalness: 0.92, roughness: 0.38, clearcoat: 0.1, clearcoatRoughness: 0.4 });
+  const black = new THREE.MeshPhysicalMaterial({ color: 0x1a1b1e, metalness: 0.5, roughness: 0.47, clearcoat: 0.05, clearcoatRoughness: 0.6 });
+  const wood = new THREE.MeshPhysicalMaterial({ map: woodTexture(), roughness: 0.56, clearcoat: 0.28, clearcoatRoughness: 0.38 });
   const lens = new THREE.MeshPhysicalMaterial({ color: 0x06121c, metalness: 0.2, roughness: 0.04, clearcoat: 1, emissive: 0x081c2c, emissiveIntensity: 0.6 });
   const brass = new THREE.MeshPhysicalMaterial({ color: 0xc9a254, metalness: 1, roughness: 0.28 });
 
