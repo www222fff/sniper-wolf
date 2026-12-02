@@ -159,18 +159,20 @@ function coniferGeometry() {
   const tiers = 5;
   for (let t = 0; t < tiers; t++) {
     const R = 1.75 * (1 - t / tiers * 0.78), H = 1.9 - t * 0.12, y0 = 0.9 + t * 1.12;
-    const g = new THREE.ConeGeometry(R, H, 11, 2, true);
+    const g = new THREE.ConeGeometry(R, H, 16, 2, true);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
       const a = Math.atan2(z, x), u = (y + H / 2) / H; // 0 at rim
-      const lobe = 1 + 0.2 * Math.sin(a * 6 + t * 1.7);
+      const lobe = (1 + 0.2 * Math.sin(a * 6 + t * 1.7)) * (1 + 0.07 * (1 - u) * Math.sin(a * 23 + t * 3.1));
       const droop = (1 - u) * 0.28 * (0.6 + 0.4 * Math.sin(a * 6 + t * 1.7));
       p.setXYZ(i, x * lobe, y - droop + y0 + H / 2, z * lobe);
     }
-    g.computeVertexNormals();
-    const ng = g.toNonIndexed();
-    ng.computeVertexNormals();
+    g.deleteAttribute('uv');
+    g.deleteAttribute('normal');
+    const sm = mergeVertices(g);
+    sm.computeVertexNormals();
+    const ng = sm.toNonIndexed();
     parts.push(tint(ng, (x, y, z, ny) => {
       const k = ss(0.45, 0.75, ny + 0.25 * Math.sin(x * 7 + z * 5));
       const base = t % 2 ? needle2 : needle;
