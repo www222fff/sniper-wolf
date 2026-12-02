@@ -159,6 +159,8 @@ export class WolfAnimator {
     this.action = 'dead';
     this.actionT = 0;
     this.deathSide = side;
+    this.deathSeed = Math.random();
+    this.landed = false;
     this.targetSpeed = 0;
     if (this.onAction) this.onAction('dead');
   }
@@ -171,9 +173,73 @@ export class WolfAnimator {
     this.placeFeet();
   }
 
+  /**
+   * Shot down: a flinch, the forelegs give way and the chest drops, the body rolls over onto its
+   * side and slumps loose-limbed, with a few dying kicks and fading breaths.
+   */
+  deathPose() {
+    const b = this.b, t = this.actionT, s = this.deathSide, q = this.deathSeed;
+    const hit = t < 0.22 ? Math.sin(Math.PI * t / 0.22) : 0;
+    const front = ss(0.03, 0.4, t);
+    const u = clamp((t - 0.26) / 0.48, 0, 1);
+    // falls like a dropped weight, then rocks back a little after hitting the snow
+    const fall = u * u - (t > 0.74 ? 0.07 * Math.sin(Math.PI * clamp((t - 0.74) / 0.3, 0, 1)) : 0);
+    const settle = ss(0.7, 1.8, t);
+    const kt = t - 1.05 - q * 0.5;
+    const kick = kt > 0 ? Math.exp(-kt * 1.1) * Math.pow(Math.max(0, Math.sin(kt * TAU * (1.3 + q * 0.6))), 3) : 0;
+    const breath = t > 1.1 ? Math.sin((t - 1.1) * TAU * 0.5) * Math.exp(-(t - 1.1) * 0.35) : 0;
+
+    b.pelvis.position.y = THREE.MathUtils.lerp(0.71 - 0.08 * front, 0.15, fall);
+    b.pelvis.rotation.set(-0.3 * front * (1 - fall) - 0.04 * fall, 0, s * (1.62 * fall + 0.1 * hit), 'YXZ');
+    // spine curls a little toward the belly; the flank rises and falls with the last breaths
+    b.spine1.rotation.set(-0.06 * settle + 0.015 * breath, 0, -s * 0.06 * hit);
+    b.spine2.rotation.set(-0.07 * settle, 0, 0);
+    b.chest.rotation.set(-0.06 * settle + 0.2 * front * (1 - fall) - 0.01 * breath, 0, 0);
+    // neck slackens and the head comes to rest on the snow
+    b.neck1.rotation.set(0.25 * hit - 0.2 * front * (1 - fall) + 0.14 * settle, s * 0.3 * settle, 0, 'YXZ');
+    b.neck2.rotation.set(0.15 * hit + 0.06 * settle, s * 0.15 * settle, 0, 'YXZ');
+    b.head.rotation.set(-0.1 * settle - 0.15 * hit, s * 0.1 * settle, s * 0.12 * settle, 'YXZ');
+    this.wolf.state.eyeshine = 1 - 0.85 * ss(0.2, 1.2, t);
+
+    // legs: give way under the chest, then lie loose, the top pair draped forward/back over the bottom pair
+    const top = (leg) => (leg.id[0] === 'L') === (s > 0);
+    for (const leg of this.legs) {
+      const up = top(leg);
+      const [A, B, C] = leg.chain.map((n) => b[n]);
+      const k = up ? kick : kick * 0.4;
+      if (leg.front) {
+        const buckle = front * (1 - settle);
+        A.rotation.set(-0.3 * buckle + (up ? 0.2 : 0.55) * settle + 0.2 * k, 0, (up ? -0.42 : 0.04) * s * fall);
+        B.rotation.set(0.6 * buckle + (up ? 0.5 : -0.1) * settle - 0.25 * k, 0, 0);
+        C.rotation.set(-0.9 * buckle - (up ? 0.75 : 0.3) * settle, 0, 0);
+      } else {
+        const buckle = front * 0.5 * (1 - settle);
+        A.rotation.set(0.25 * buckle - (up ? 0.25 : 0.55) * settle + 0.5 * k, 0, (up ? -0.4 : 0.04) * s * fall);
+        B.rotation.set(-0.35 * buckle + (up ? 0.3 : 0.08) * settle - 0.55 * k, 0, 0);
+        C.rotation.set(0.3 * buckle - (up ? 0.4 : 0.2) * settle + 0.35 * k, 0, 0);
+      }
+    }
+    for (let i = 0; i < 4; i++) b['tail' + (i + 1)].rotation.set(0.12 * (1 - settle) + 0.05, -s * [0.3, 0.22, 0.15, 0.1][i] * settle + 0.04 * kick, 0, 'YXZ');
+
+    // rest the head on the ground: bend the neck sideways until the skull is a head-width above the snow
+    if (settle > 0) {
+      for (let i = 0; i < 2; i++) {
+        this.obj.updateMatrixWorld(true);
+        const h = b.head.getWorldPosition(_tmp);
+        const err = h.y - (this.ground(h.x, h.z) + 0.1);
+        b.neck1.rotation.y += s * clamp(err / 0.4, -0.5, 0.5) * settle;
+      }
+    }
+    if (!this.landed && t > 0.74) {
+      this.landed = true;
+      if (this.onBodyFall) this.onBodyFall(b.chest.getWorldPosition(new V3()));
+    }
+  }
+
   update(dt) {
     dt = Math.min(dt, 1 / 20);
     if (!(dt > 0)) return;
+    if (this.action === 'dead' && this.actionT > 6) return; // the carcass has settled: keep the last pose
     this.time += dt;
     const b = this.b, obj = this.obj, w = this.weights;
     const dead = this.action === 'dead';
@@ -195,8 +261,8 @@ export class WolfAnimator {
     // Locomotion
     const tgt = dead || busy ? 0 : this.targetSpeed;
     const prevSpeed = this.speed;
-    this.speed = damp(this.speed, tgt, tgt > this.speed ? 1.6 : 2.4, dt);
-    if (dead) this.speed *= Math.exp(-6 * dt);
+    // a shot wolf keeps its momentum and skids to a stop on the snow
+    this.speed = dead ? Math.max(0, this.speed - (this.actionT < 0.5 ? 2.5 : 8) * dt) : damp(this.speed, tgt, tgt > this.speed ? 1.6 : 2.4, dt);
     const v = this.speed;
     const accel = clamp((v - prevSpeed) / dt, -20, 20);
     const turn = v > 0.05 && !dead ? this.turnRate : 0;
@@ -368,27 +434,7 @@ export class WolfAnimator {
       b['tail' + (i + 1)].rotation.set(s.x + w.death * 0.15, s.y, 0, 'YXZ');
     });
 
-    // Death: collapse and roll onto a side
-    if (w.death > 0) {
-      const t = clamp(this.actionT / 0.9, 0, 1);
-      const e = t < 0.75 ? Math.pow(t / 0.75, 2) : 1 - Math.sin((t - 0.75) / 0.25 * Math.PI) * 0.06;
-      const roll = 1.45 * Math.min(1, e * 1.15);
-      const buckle = Math.sin(Math.PI * Math.min(1, t * 1.4)) * 0.6;
-      // the pelvis may only sink as far as the rolled-over legs allow
-      const pelvisY = Math.max(0.17, 0.06 + (0.66 - buckle * 0.25) * Math.cos(roll));
-      b.pelvis.position.y = Math.min(b.pelvis.position.y, pelvisY);
-      b.pelvis.rotation.z += this.deathSide * roll;
-      b.neck1.rotation.x -= 0.15 * e;
-      b.head.rotation.x -= 0.2 * e;
-      b.head.rotation.z = this.deathSide * 0.25 * e;
-      this.wolf.state.eyeshine = 1 - 0.85 * e;
-      const limp = [[0.35, -0.25, 0.25], [0.2, -0.15, 0.1], [-0.35, 0.3, -0.4], [-0.25, 0.25, -0.3]];
-      this.legs.forEach((leg, i) => {
-        const l = limp[i];
-        leg.chain.forEach((n, j) => { b[n].rotation.x = l[j] * e + (j === 1 ? (leg.front ? -1 : 1) * buckle : 0); });
-      });
-      return;
-    }
+    if (dead) { this.deathPose(); return; }
 
     obj.updateMatrixWorld(true);
 

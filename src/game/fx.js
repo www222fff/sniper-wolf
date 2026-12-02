@@ -60,11 +60,11 @@ export class Particles {
     this.size[i] = size; this.life[i] = life; this.age[i] = 0; this.kind[i] = kind; this.base[i] = alpha; this.grow[i] = grow;
   }
 
-  snowPuff(p, dir, n = 40) {
+  snowPuff(p, dir, n = 40, speed = 1) {
     const v = new V3();
     for (let i = 0; i < n; i++) {
-      v.set(Math.random() - 0.5, Math.random() * 1.2 + 0.3, Math.random() - 0.5).normalize().multiplyScalar(1 + Math.random() * 3.5);
-      v.addScaledVector(dir, -0.6);
+      v.set(Math.random() - 0.5, Math.random() * 1.2 + 0.3, Math.random() - 0.5).normalize().multiplyScalar((1 + Math.random() * 3.5) * speed);
+      v.addScaledVector(dir, -0.6 * speed);
       this.emit(p, v, { color: [0.78, 0.83, 0.92], alpha: 0.75, size: 0.06 + Math.random() * 0.18, life: 0.8 + Math.random() * 1.2, kind: 0, grow: 0.25 });
     }
   }

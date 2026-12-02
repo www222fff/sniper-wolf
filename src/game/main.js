@@ -369,6 +369,11 @@ function panOf(p) {
 }
 pack.agents.forEach((ag) => {
   ag.anim.onFootPlant = (leg, pos, yaw, speed) => { if (speed > 0.3) decals.footprint(pos, yaw); };
+  ag.anim.onBodyFall = (p) => {
+    p.y = world.height(p.x, p.z) + 0.05;
+    particles.snowPuff(p, new V3(), 26, 0.35);
+    audio.impact('snow', p.distanceTo(eye), { immediate: kc.active });
+  };
 });
 
 // ---------------------------------------------------------------- flow

@@ -166,18 +166,18 @@ export function createRifle(renderer) {
   const glove = new THREE.MeshPhysicalMaterial({ color: 0x5a4a3a, roughness: 0.7, sheen: 0.4, sheenRoughness: 0.7, sheenColor: new THREE.Color(0.35, 0.33, 0.3) });
   const sleeve = new THREE.MeshPhysicalMaterial({ color: 0x56604a, roughness: 0.85, sheen: 0.6, sheenRoughness: 0.8, sheenColor: new THREE.Color(0.3, 0.33, 0.28) });
   const _up = new THREE.Vector3(0, 1, 0);
-  const limb = (a, b, r, mat) => {
+  const limb = (a, b, r, mat, parent = rifle) => {
     const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A);
     const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, d.length(), 6, 14), mat);
-    m.position.copy(A).addScaledVector(d, 0.5);
+    m.position.copy(A).addScaledVector(d, 0.5).sub(parent.position);
     m.quaternion.setFromUnitVectors(_up, d.normalize());
-    rifle.add(m);
+    parent.add(m);
     return m;
   };
-  const blob = (p, sc, mat, rot = [0, 0, 0]) => {
+  const blob = (p, sc, mat, rot = [0, 0, 0], parent = rifle) => {
     const m = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), mat);
-    m.position.set(...p); m.scale.set(...sc); m.rotation.set(...rot);
-    rifle.add(m);
+    m.position.set(...p).sub(parent.position); m.scale.set(...sc); m.rotation.set(...rot);
+    parent.add(m);
     return m;
   };
   // support hand cradling the fore-end: palm below, fingers up the left side, thumb on the right
@@ -189,12 +189,24 @@ export function createRifle(renderer) {
   limb([0.019, -0.098, -0.412], [0.027, -0.072, -0.442], 0.0092, glove);
   limb([-0.004, -0.11, -0.39], [-0.15, -0.31, -0.09], 0.031, glove);
   limb([-0.05, -0.17, -0.3], [-0.26, -0.52, 0.16], 0.05, sleeve);
-  // firing hand on the grip: fist around the wrist of the stock, index finger on the trigger
-  blob([0.006, -0.116, -0.036], [0.031, 0.036, 0.04], glove, [0.35, 0, 0]);
-  limb([0.012, -0.102, -0.068], [0.004, -0.095, -0.102], 0.0075, glove);
-  limb([0.022, -0.082, -0.026], [-0.008, -0.066, -0.058], 0.009, glove);
-  limb([0.016, -0.135, -0.012], [0.14, -0.3, 0.2], 0.033, glove);
-  limb([0.05, -0.19, 0.06], [0.26, -0.46, 0.42], 0.052, sleeve);
+  // firing hand on the grip: fist around the wrist of the stock, index finger on the trigger.
+  // It is its own group, pivoting at the fist, so it can leave the grip to work the bolt.
+  const GRIP = new THREE.Vector3(0.006, -0.116, -0.036);
+  const hand = new THREE.Group();
+  hand.position.copy(GRIP);
+  rifle.add(hand);
+  blob([0.006, -0.116, -0.036], [0.031, 0.036, 0.04], glove, [0.35, 0, 0], hand);
+  // trigger finger and thumb curl into the fist while the hand holds the bolt
+  const curl = [
+    limb([0.012, -0.102, -0.068], [0.004, -0.095, -0.102], 0.0075, glove, hand),
+    limb([0.022, -0.082, -0.026], [-0.008, -0.066, -0.058], 0.009, glove, hand),
+  ].map((m) => ({ m, p: m.position.clone() }));
+  limb([0.016, -0.135, -0.012], [0.14, -0.3, 0.2], 0.033, glove, hand);
+  limb([0.05, -0.19, 0.06], [0.26, -0.46, 0.42], 0.052, sleeve, hand);
+  // where the fist sits relative to the bolt knob when holding it, and over the open action
+  const KNOB_HOLD = new THREE.Vector3(0.016, -0.03, 0.02);
+  const PORT = new THREE.Vector3(0.03, BORE_Y - 0.035, -0.2);
+  const _knob = new THREE.Vector3(), _hand = new THREE.Vector3();
   rifle.traverse((o) => { if (o.isMesh) o.castShadow = false; });
 
   // muzzle flash + ejected casings
@@ -268,6 +280,24 @@ export function createRifle(renderer) {
     }
     bolt.rotation.z = boltRot;
     bolt.position.z = -0.11 + boltSlide;
+
+    // right hand: reach for the knob, ride it through the cycle (or push rounds in), back to the grip
+    let grab = 0, port = 0, press = 0;
+    if (state.bolt >= 0) grab = ss(0, 0.07, state.bolt) * (1 - ss(0.86, 1, state.bolt));
+    if (state.reload >= 0) {
+      const t = state.reload;
+      grab = ss(0, 0.06, t) * (1 - ss(0.9, 1, t));
+      port = ss(0.2, 0.28, t) * (1 - ss(0.74, 0.8, t));
+      for (let i = 0; i < 5; i++) press = Math.max(press, Math.sin(Math.PI * Math.min(1, Math.max(0, (t - 0.26 - i * 0.1) / 0.08))));
+    }
+    bolt.updateMatrix();
+    _knob.copy(knob.position).applyMatrix4(bolt.matrix).add(KNOB_HOLD);
+    _hand.copy(PORT).y += 0.012 * (1 - press);
+    _knob.lerp(_hand, port);
+    hand.position.lerpVectors(GRIP, _knob, grab);
+    hand.rotation.set(grab * (0.25 - 0.15 * port), grab * 0.2, grab * (boltRot * 0.3 - 0.3));
+    const c = ss(0.2, 0.8, grab);
+    for (const f of curl) { f.m.scale.set(1, 1 - 0.7 * c, 1); f.m.position.copy(f.p).multiplyScalar(1 - 0.55 * c); }
 
     const a = ss(0, 1, state.ads);
     const breathe = Math.sin(state.time * 1.4) * 0.002;
