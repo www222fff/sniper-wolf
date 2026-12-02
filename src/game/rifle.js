@@ -69,7 +69,7 @@ export function createRifle(renderer) {
   moonFill.position.set(0.3, 1, -1.2);
   const flashLight = new THREE.PointLight(0xffc27a, 0, 3, 2);
   flashLight.position.set(0, BORE_Y, -1.05);
-  scene.add(new THREE.HemisphereLight(0x46557a, 0x120f0c, 0.5));
+  scene.add(new THREE.HemisphereLight(0x46557a, 0x5a3e26, 0.65));
 
   const rifle = new THREE.Group();
   camera.add(rifle);
@@ -161,6 +161,40 @@ export function createRifle(renderer) {
   const floorplate = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.006, 0.08), steel);
   floorplate.position.set(0, -0.09, -0.19);
   rifle.add(guard, trigger, floorplate);
+
+  // gloved hands and parka sleeves (rifle-local, so they follow recoil and poses)
+  const glove = new THREE.MeshPhysicalMaterial({ color: 0x5a4a3a, roughness: 0.7, sheen: 0.4, sheenRoughness: 0.7, sheenColor: new THREE.Color(0.35, 0.33, 0.3) });
+  const sleeve = new THREE.MeshPhysicalMaterial({ color: 0x56604a, roughness: 0.85, sheen: 0.6, sheenRoughness: 0.8, sheenColor: new THREE.Color(0.3, 0.33, 0.28) });
+  const _up = new THREE.Vector3(0, 1, 0);
+  const limb = (a, b, r, mat) => {
+    const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A);
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, d.length(), 6, 14), mat);
+    m.position.copy(A).addScaledVector(d, 0.5);
+    m.quaternion.setFromUnitVectors(_up, d.normalize());
+    rifle.add(m);
+    return m;
+  };
+  const blob = (p, sc, mat, rot = [0, 0, 0]) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), mat);
+    m.position.set(...p); m.scale.set(...sc); m.rotation.set(...rot);
+    rifle.add(m);
+    return m;
+  };
+  // support hand cradling the fore-end: palm below, fingers up the left side, thumb on the right
+  blob([-0.008, -0.098, -0.43], [0.03, 0.02, 0.05], glove, [0, 0, -0.35]);
+  for (const [i, z] of [-0.405, -0.421, -0.437, -0.452].entries()) {
+    limb([-0.024, -0.094, z], [-0.031, -0.066, z - 0.004], 0.0088, glove);
+    limb([-0.031, -0.066, z - 0.004], [-0.019, -0.05 - i * 0.001, z - 0.008], 0.008, glove);
+  }
+  limb([0.019, -0.098, -0.412], [0.027, -0.072, -0.442], 0.0092, glove);
+  limb([-0.004, -0.11, -0.39], [-0.15, -0.31, -0.09], 0.031, glove);
+  limb([-0.05, -0.17, -0.3], [-0.26, -0.52, 0.16], 0.05, sleeve);
+  // firing hand on the grip: fist around the wrist of the stock, index finger on the trigger
+  blob([0.006, -0.116, -0.036], [0.031, 0.036, 0.04], glove, [0.35, 0, 0]);
+  limb([0.012, -0.102, -0.068], [0.004, -0.095, -0.102], 0.0075, glove);
+  limb([0.022, -0.082, -0.026], [-0.008, -0.066, -0.058], 0.009, glove);
+  limb([0.016, -0.135, -0.012], [0.14, -0.3, 0.2], 0.033, glove);
+  limb([0.05, -0.19, 0.06], [0.26, -0.46, 0.42], 0.052, sleeve);
   rifle.traverse((o) => { if (o.isMesh) o.castShadow = false; });
 
   // muzzle flash + ejected casings
