@@ -164,7 +164,7 @@ export function createRifle(renderer) {
 
   // gloved hands and parka sleeves (rifle-local, so they follow recoil and poses)
   const glove = new THREE.MeshPhysicalMaterial({ color: 0x5a4a3a, roughness: 0.7, sheen: 0.4, sheenRoughness: 0.7, sheenColor: new THREE.Color(0.35, 0.33, 0.3) });
-  const sleeve = new THREE.MeshPhysicalMaterial({ color: 0x56604a, roughness: 0.85, sheen: 0.6, sheenRoughness: 0.8, sheenColor: new THREE.Color(0.3, 0.33, 0.28) });
+  const sleeve = new THREE.MeshPhysicalMaterial({ color: 0x3d4535, roughness: 0.88, sheen: 0.45, sheenRoughness: 0.8, sheenColor: new THREE.Color(0.3, 0.33, 0.28) });
   const _up = new THREE.Vector3(0, 1, 0);
   const limb = (a, b, r, mat, parent = rifle) => {
     const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A);
@@ -187,8 +187,10 @@ export function createRifle(renderer) {
     limb([-0.031, -0.066, z - 0.004], [-0.019, -0.05 - i * 0.001, z - 0.008], 0.008, glove);
   }
   limb([0.019, -0.098, -0.412], [0.027, -0.072, -0.442], 0.0092, glove);
-  limb([-0.004, -0.11, -0.39], [-0.15, -0.31, -0.09], 0.031, glove);
-  limb([-0.05, -0.17, -0.3], [-0.26, -0.52, 0.16], 0.05, sleeve);
+  // forearm runs down and left to the elbow, tucked in at the chest
+  limb([-0.004, -0.112, -0.39], [-0.12, -0.2, -0.27], 0.029, glove);
+  limb([-0.1, -0.185, -0.29], [-0.3, -0.34, -0.02], 0.047, sleeve);
+  limb([-0.3, -0.34, -0.02], [-0.36, -0.6, 0.12], 0.055, sleeve);
   // firing hand on the grip: fist around the wrist of the stock, index finger on the trigger.
   // It is its own group, pivoting at the fist, so it can leave the grip to work the bolt.
   const GRIP = new THREE.Vector3(0.006, -0.116, -0.036);
@@ -219,7 +221,7 @@ export function createRifle(renderer) {
   const casings = [];
 
   // poses
-  const HIP = { p: new THREE.Vector3(0.15, -0.13, -0.2), r: new THREE.Euler(0.03, 0.06, 0.08) };
+  const HIP = { p: new THREE.Vector3(0.24, -0.12, -0.36), r: new THREE.Euler(0.02, 0.02, 0.06) };
   const ADS = { p: new THREE.Vector3(0, 0, -0.035), r: new THREE.Euler(0, 0, 0) };
   const state = { ads: 0, recoil: 0, recoilV: 0, bolt: -1, reload: -1, swayX: 0, swayY: 0, time: 0, ejected: false };
   const tmpE = new THREE.Euler();
@@ -324,7 +326,7 @@ export function createRifle(renderer) {
   }
 
   return {
-    scene, camera, rifle, state,
+    scene, camera, rifle, state, poses: { HIP, ADS },
     fire,
     cycleBolt() { state.bolt = 0; state.ejected = false; },
     reload() { state.reload = 0; },
