@@ -180,13 +180,14 @@ export function createRifle(renderer) {
     parent.add(m);
     return m;
   };
-  // support hand cradling the fore-end: palm below, fingers up the left side, thumb on the right
-  blob([-0.008, -0.098, -0.43], [0.03, 0.02, 0.05], glove, [0, 0, -0.35]);
-  for (const [i, z] of [-0.405, -0.421, -0.437, -0.452].entries()) {
-    limb([-0.024, -0.094, z], [-0.031, -0.066, z - 0.004], 0.0088, glove);
-    limb([-0.031, -0.066, z - 0.004], [-0.019, -0.05 - i * 0.001, z - 0.008], 0.008, glove);
+  // left (support) hand cradling the fore-end palm up: fingers wrap the far right side, thumb
+  // lies along the near left side pointing at the muzzle
+  blob([0.004, -0.098, -0.43], [0.03, 0.02, 0.05], glove, [0, 0, 0.35]);
+  for (const [i, z] of [-0.452, -0.437, -0.421, -0.405].entries()) {
+    limb([0.024, -0.094, z], [0.031, -0.066, z + 0.004], 0.0088 - i * 0.0004, glove);
+    limb([0.031, -0.066, z + 0.004], [0.019, -0.05 - i * 0.001, z + 0.008], 0.008 - i * 0.0004, glove);
   }
-  limb([0.019, -0.098, -0.412], [0.027, -0.072, -0.442], 0.0092, glove);
+  limb([-0.021, -0.1, -0.41], [-0.027, -0.072, -0.446], 0.0092, glove);
   // forearm runs down and left to the elbow, tucked in at the chest
   limb([-0.004, -0.112, -0.39], [-0.12, -0.2, -0.27], 0.029, glove);
   limb([-0.1, -0.185, -0.29], [-0.3, -0.34, -0.02], 0.047, sleeve);
