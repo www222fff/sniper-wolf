@@ -9,7 +9,7 @@
 import { SDFModel, ellipsoid, roundCone, sphere, carved } from './sdf.js';
 
 const BODY_Z = 0.86;
-const HEAD_S = 1.12;
+const HEAD_S = 1.2;
 const HEAD_PIVOT = [0, 0.9, -0.655];
 
 const W = ([x, y, z]) => [x, y, z > 0 ? z * BODY_Z : z];
@@ -111,8 +111,8 @@ export function buildBodyModel() {
   });
 
   // Neck: short and thick
-  m.add(roundCone([0, 0.7, -0.42], [0, 0.79, -0.52], 0.125, 0.11), 0.05, 'neck1', 'neck');
-  m.add(roundCone([0, 0.79, -0.52], [0, 0.872, -0.615], 0.11, 0.09), 0.04, 'neck2', 'neck');
+  m.add(roundCone([0, 0.7, -0.42], [0, 0.79, -0.52], 0.14, 0.125), 0.05, 'neck1', 'neck');
+  m.add(roundCone([0, 0.79, -0.52], [0, 0.872, -0.615], 0.125, 0.105), 0.04, 'neck2', 'neck');
   m.add(ellipsoid([0, 0.73, -0.53], [0.078, 0.088, 0.1]), 0.04, 'neck1', 'neck');
 
   // Head: broad skull and cheeks, deep blunt muzzle
@@ -120,8 +120,8 @@ export function buildBodyModel() {
   hE([0, 0.915, -0.635], [0.07, 0.076, 0.065], 0, 0.03);
   both((s) => hE([0.052 * s, 0.902, -0.712], [0.045, 0.05, 0.064], 0, 0.025));
   hE([0, 0.936, -0.758], [0.05, 0.033, 0.042], 0, 0.02);
-  hC([0, 0.907, -0.765], [0, 0.889, -0.925], 0.046, 0.03, 0.02, 'head', 'muzzle');
-  both((s) => hC([0.028 * s, 0.885, -0.765], [0.019 * s, 0.873, -0.91], 0.032, 0.019, 0.015, 'head', 'muzzle'));
+  hC([0, 0.907, -0.765], [0, 0.889, -0.925], 0.05, 0.035, 0.02, 'head', 'muzzle');
+  both((s) => hC([0.028 * s, 0.885, -0.765], [0.019 * s, 0.873, -0.91], 0.035, 0.023, 0.015, 'head', 'muzzle'));
   hC([0, 0.865, -0.725], [0, 0.862, -0.91], 0.034, 0.022, 0.015, 'jaw', 'muzzle');
   both((s) => hC([0.043 * s, 0.877, -0.685], [0.022 * s, 0.866, -0.87], 0.023, 0.016, 0.02, 'jaw', 'muzzle'));
 
@@ -135,12 +135,12 @@ export function buildBodyModel() {
   // Forelegs: muscular forearm, strong pasterns
   both((s, L) => {
     const S = mx(P.humerusL, s), El = mx(P.radiusL, s), Ca = mx(P.metacarpL, s), Wr = mx(P.pawL, s);
-    m.add(roundCone(S, El, 0.066, 0.05), 0.04, 'humerus' + L, 'leg');
+    m.add(roundCone(S, El, 0.07, 0.055), 0.04, 'humerus' + L, 'leg');
     m.add(ellipsoid([0.097 * s, 0.5, -0.352], [0.05, 0.09, 0.065]), 0.03, 'humerus' + L, 'leg');
-    m.add(roundCone(El, Ca, 0.047, 0.029), 0.02, 'radius' + L, 'leg');
+    m.add(roundCone(El, Ca, 0.052, 0.034), 0.02, 'radius' + L, 'leg');
     m.add(ellipsoid([0.1 * s, 0.36, -0.335], [0.042, 0.07, 0.045]), 0.025, 'radius' + L, 'leg');
     m.add(sphere([0.1 * s, 0.435, -0.302], 0.03), 0.02, 'radius' + L, 'leg');
-    m.add(roundCone(Ca, Wr, 0.028, 0.025), 0.012, 'metacarp' + L, 'leg');
+    m.add(roundCone(Ca, Wr, 0.031, 0.028), 0.012, 'metacarp' + L, 'leg');
     m.add(ellipsoid([0.095 * s, 0.027, -0.405], [0.034, 0.027, 0.045]), 0.015, 'paw' + L, 'paw');
     for (const [dx, z] of [[-0.021, -0.428], [-0.008, -0.442], [0.008, -0.442], [0.021, -0.428]]) {
       m.add(sphere([(0.095 + dx) * s, 0.017, z], 0.0145), 0.008, 'paw' + L, 'paw');
@@ -151,10 +151,10 @@ export function buildBodyModel() {
   both((s, L) => {
     const Hp = mx(P.femurL, s), K = mx(P.tibiaL, s), A = mx(P.metatarsL, s), Wr = mx(P.pawHL, s);
     m.add(roundCone(Hp, K, 0.062, 0.048), 0.04, 'femur' + L, 'leg');
-    m.add(roundCone(K, A, 0.05, 0.026), 0.02, 'tibia' + L, 'leg');
+    m.add(roundCone(K, A, 0.054, 0.031), 0.02, 'tibia' + L, 'leg');
     m.add(ellipsoid(W([0.1 * s, 0.33, 0.39]), [0.042, 0.085, 0.052], -0.7), 0.025, 'tibia' + L, 'leg');
     m.add(sphere(W([0.1 * s, 0.212, 0.497]), 0.023), 0.012, 'metatars' + L, 'leg');
-    m.add(roundCone(A, Wr, 0.025, 0.024), 0.012, 'metatars' + L, 'leg');
+    m.add(roundCone(A, Wr, 0.028, 0.026), 0.012, 'metatars' + L, 'leg');
     m.add(ellipsoid(W([0.1 * s, 0.026, 0.42]), [0.032, 0.026, 0.042]), 0.015, 'pawH' + L, 'paw');
     for (const [dx, z] of [[-0.02, 0.398], [-0.008, 0.386], [0.008, 0.386], [0.02, 0.398]]) {
       m.add(sphere(W([(0.1 + dx) * s, 0.017, z]), 0.014), 0.008, 'pawH' + L, 'paw');
@@ -269,7 +269,7 @@ export function coatAt(mx_, my_, mz_, nx, ny, nz) {
   const legLow = ss(0.45, 0.3, y) * (1 - tailF);
   const pawF = ss(0.075, 0.045, y);
   const torsoBand = ss(0.4, 0.48, y) * (1 - head) * (1 - tailF);
-  const under = ss(-0.15, -0.7, ny) * ss(0.72, 0.6, y) * torsoBand;
+  const under = ss(-0.05, -0.6, ny) * ss(0.75, 0.6, y) * torsoBand;
   const dorsal = ss(0.1, 0.65, ny) * ss(0.64, 0.75, y) * (1 - head) * (1 - tailF);
   const saddle = dorsal * ss(-0.5, -0.32, z) * ss(0.52, 0.36, z);
   const chestFront = ss(-0.36, -0.5, z) * ss(0.84, 0.62, y) * ss(0.05, -0.55, nz) * ss(0.12, 0.05, ax) * (1 - head);
@@ -293,14 +293,15 @@ export function coatAt(mx_, my_, mz_, nx, ny, nz) {
   c = mix3(c, PALETTE.saddle, saddle * 0.62);
   c = mix3(c, PALETTE.saddle, mane * dorsal * 0.35);
   c = mix3(c, PALETTE.warm, ss(-0.2, 0.35, -ny) * torsoBand * 0.35);
-  c = mix3(c, PALETTE.cream, Math.max(under, chestFront) * 0.92);
-  c = mix3(c, PALETTE.cinnamon, legLow * 0.8);
+  c = mix3(c, PALETTE.cream, Math.max(under, chestFront) * 1.0);
+  c = mix3(c, PALETTE.cinnamon, legLow * 0.45);
   c = mix3(c, PALETTE.cream, legInner * 0.75);
   c = mix3(c, PALETTE.dark, foreStripe * 0.55);
   c = mix3(c, PALETTE.warm, pawF * 0.5);
+  c = mix3(c, PALETTE.black, ss(0.62, 0.9, n2) * Math.max(dorsal, mane * 0.6) * 0.35);
   c = mix3(c, mix3(PALETTE.head, PALETTE.grizzle, ss(0.5, 0.8, n2) * 0.5), head * (1 - cheek));
   c = mix3(c, PALETTE.cream, cheek * 0.95);
-  c = mix3(c, PALETTE.warm, muzzle * ss(0.875, 0.905, y) * 0.75);
+  c = mix3(c, PALETTE.warm, muzzle * ss(0.875, 0.905, y) * 0.4);
   c = mix3(c, PALETTE.cream, muzzle * ss(0.888, 0.874, y));
   c = mix3(c, PALETTE.cream, brow * head * 0.9);
   c = mix3(c, PALETTE.earBack, ear * (1 - earInner));
@@ -313,21 +314,21 @@ export function coatAt(mx_, my_, mz_, nx, ny, nz) {
   c = mix3(c, PALETTE.black, eyeLine * head);
   c = mix3(c, PALETTE.black, Math.max(lip, noseZone));
   c = mix3(c, PALETTE.black, pad);
-  const tone = 0.96 + 0.08 * n1;
+  const tone = 0.93 + 0.14 * n1;
   c = [c[0] * tone, c[1] * tone, c[2] * tone];
 
   // Fur length (m)
   let f = 0.032;
   f = mix(f, 0.044, saddle);
-  f = mix(f, 0.068, mane);
-  f = mix(f, 0.052, chestFront);
+  f = mix(f, 0.08, mane);
+  f = mix(f, 0.06, chestFront);
   f = mix(f, 0.028, under * (1 - chestFront));
-  f = mix(f, 0.009, legLow);
+  f = mix(f, 0.014, legLow);
   f = mix(f, 0.006, pawF);
   f = mix(f, 0.012, head);
   const crown = ss(0.905, 0.95, y) * ss(-0.55, -0.62, z) * (1 - ear);
   f = mix(f, 0.015, crown);
-  f = mix(f, 0.036, cheek * ss(-0.775, -0.73, z));
+  f = mix(f, 0.045, cheek * ss(-0.775, -0.73, z));
   f = mix(f, 0.0045, muzzle * (1 - cheek));
   f = mix(f, 0.008, ear);
   f = mix(f, 0.013, earInner);

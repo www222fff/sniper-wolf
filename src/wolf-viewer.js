@@ -115,7 +115,7 @@ scene.add(ground);
 }
 
 // ---------------------------------------------------------------- lights
-const hemi = new THREE.HemisphereLight(0x4a5a80, 0x141822, 0.6);
+const hemi = new THREE.HemisphereLight(0x4a5a80, 0x3a4560, 0.6);
 scene.add(hemi);
 const key = new THREE.DirectionalLight(0xaec2ff, 1.2);
 key.castShadow = true;

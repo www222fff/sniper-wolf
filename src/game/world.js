@@ -331,7 +331,7 @@ export function createWorld(scene) {
   }
 
   // lights: moon behind the bunker, cool sky fill, faint forest bounce
-  const hemi = new THREE.HemisphereLight(0x5a6c96, 0x1a1f2c, 0.85);
+  const hemi = new THREE.HemisphereLight(0x5a6c96, 0x46516c, 0.85);
   const moon = new THREE.DirectionalLight(0xbccdff, 2.1);
   const moonDir = new THREE.Vector3(-0.42, 0.5, 0.76).normalize();
   moon.castShadow = true;
