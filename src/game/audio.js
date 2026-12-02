@@ -45,19 +45,50 @@ export class GameAudio {
     this.reverbSend.connect(this.reverb).connect(this.master);
 
     this.buf = {
-      shot: renderBuffer(ctx, 0.9, (d, sr, n) => {
-        let lp = 0, ph = 0;
-        for (let i = 0; i < n; i++) {
-          const t = i / sr;
-          const crack = noise() * Math.exp(-t / 0.0028) * 1.3;
-          lp += (noise() - lp) * 0.09;
-          const body = lp * Math.exp(-t / 0.075) * 3.2;
-          ph += (2 * Math.PI * (70 - 35 * Math.min(1, t / 0.2))) / sr;
-          const thump = Math.sin(ph) * Math.exp(-t / 0.13) * 1.1;
-          const slap = t > 0.011 ? noise() * Math.exp(-(t - 0.011) / 0.012) * 0.5 : 0;
-          d[i] = crack + body + thump + slap;
+      shot: renderBuffer(ctx, 1.8, (d, sr, n, c) => {
+        // full-bore rifle report heard from inside a concrete bunker: layers are built separately,
+        // each normalised, then mixed, reflected off the walls and softly saturated
+        const layer = (fn) => {
+          const a = new Float32Array(n);
+          let peak = 0;
+          for (let i = 0; i < n; i++) { a[i] = fn(i / sr); peak = Math.max(peak, Math.abs(a[i])); }
+          for (let i = 0; i < n; i++) a[i] /= peak || 1;
+          return a;
+        };
+        const atk = (t) => Math.min(1, t / 0.0008);
+        const crack = layer((t) => noise() * Math.exp(-t / 0.0018));
+        let b1 = 0, b2 = 0, b3 = 0;
+        const boom = layer((t) => {
+          b1 += (noise() - b1) * 0.03; b2 += (b1 - b2) * 0.03; b3 += (b2 - b3) * 0.05;
+          return b3 * atk(t) * (Math.exp(-t / 0.075) + 0.1 * Math.exp(-t / 0.35));
+        });
+        let m1 = 0, m2 = 0;
+        const body = layer((t) => {
+          m1 += (noise() - m1) * 0.14; m2 += (m1 - m2) * 0.03;
+          return (m1 - m2) * Math.exp(-t / 0.05);
+        });
+        let ph = 0;
+        const sub = layer((t) => {
+          ph += (2 * Math.PI * (36 + 90 * Math.exp(-t / 0.025))) / sr;
+          return Math.sin(ph) * atk(t) * Math.exp(-t / 0.17);
+        });
+        let r1 = 0, r2 = 0;
+        const rumble = layer((t) => {
+          r1 += (noise() - r1) * 0.008; r2 += (r1 - r2) * 0.02;
+          return r2 * Math.min(1, t / 0.05) * Math.exp(-t / 0.38);
+        });
+        const mix = new Float32Array(n);
+        for (let i = 0; i < n; i++) mix[i] = crack[i] * 0.5 + boom[i] * 1.0 + body[i] * 0.4 + sub[i] * 0.85 + rumble[i] * 0.2;
+        // concrete walls a couple of metres away: early reflections, duller each bounce
+        const taps = [[0.0058, 0.5], [0.0097, 0.4], [0.0151, 0.3], [0.0224, 0.2], [0.031, 0.13], [0.043, 0.08]];
+        const w = c ? 1.06 : 1;
+        for (const [dt, g] of taps) {
+          const o = Math.round(dt * w * sr);
+          let lp = 0;
+          for (let i = o; i < n; i++) { lp += (mix[i - o] - lp) * 0.35; d[i] += lp * g; }
         }
-      }),
+        for (let i = 0; i < n; i++) d[i] = Math.tanh(1.3 * (d[i] + mix[i]));
+      }, 2),
       echo: renderBuffer(ctx, 1.2, (d, sr, n) => {
         let lp = 0;
         for (let i = 0; i < n; i++) { const t = i / sr; lp += (noise() - lp) * 0.04; d[i] = lp * Math.exp(-t / 0.25) * (t < 0.02 ? t / 0.02 : 1); }
@@ -220,7 +251,7 @@ export class GameAudio {
     this.play('echo', { gain: 0.35, when: 0.62, rate: 0.9 });
     this.play('echo', { gain: 0.18, when: 1.35, rate: 0.8, pan: -0.4 });
     this.play('echo', { gain: 0.12, when: 2.1, rate: 0.75, pan: 0.5 });
-    this.play('roll', { gain: 0.5, when: 0.85, rate: 0.95 });
+    this.play('roll', { gain: 0.65, when: 0.85, rate: 0.95 });
   }
 
   /** Impact heard from the bunker: delayed by the speed of sound, quieter with range. */
