@@ -503,6 +503,12 @@ function tick(rdt) {
 
   world.update(G.time, activeCam);
   pack.prepareRender(activeCam);
+  if ((G.threatT = (G.threatT || 0) - rdt) <= 0) {
+    G.threatT = 0.25;
+    let near = Infinity;
+    for (const w of pack.alive) if (w.state !== 'emerge') near = Math.min(near, w.position.distanceTo(eye));
+    audio.setThreat(G.mode === 'playing' ? clamp(1.15 - near / 140, 0, 1) : 0);
+  }
 
   // HUD
   const overlay = scoped && rifle.state.ads > 0.86 && !kc.active;

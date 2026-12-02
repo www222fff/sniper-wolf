@@ -119,6 +119,42 @@ export class GameAudio {
 
     this.voice = new WolfVoice(ctx, this.master);
     this.voice.ensure();
+
+    // Tension drone
+    this.droneFilter = this.ctx.createBiquadFilter();
+    this.droneFilter.type = 'lowpass';
+    this.droneFilter.frequency.value = 180;
+    this.droneFilter.Q.value = 0.7;
+
+    this.droneGain = this.ctx.createGain();
+    this.droneGain.gain.value = 0;
+
+    this.droneFilter.connect(this.droneGain);
+    this.droneGain.connect(this.master);
+
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.value = 60;
+    lfo.connect(lfoGain);
+    lfoGain.connect(this.droneFilter.frequency);
+
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.13;
+
+    const osc1 = this.ctx.createOscillator();
+    osc1.type = 'sawtooth';
+    osc1.frequency.value = 55;
+    osc1.detune.value = 7;
+    osc1.connect(this.droneFilter);
+
+    const osc2 = this.ctx.createOscillator();
+    osc2.type = 'triangle';
+    osc2.frequency.value = 82.41;
+    osc2.connect(this.droneFilter);
+
+    lfo.start();
+    osc1.start();
+    osc2.start();
   }
 
   click(ctx, freqs, len, gain, scrape = false) {
@@ -173,6 +209,14 @@ export class GameAudio {
     f.cancelScheduledValues(t);
     f.setTargetAtTime(on ? 700 : 20000, t, on ? 0.05 : 0.3);
     if (on) this.play('whoosh', { gain: 0.6 });
+  }
+
+  setThreat(level) {
+    if (!this.ctx) return;
+    level = Math.min(1, Math.max(0, level));
+    const t = this.ctx.currentTime;
+    this.droneGain.gain.setTargetAtTime(0.11 * level * level, t, 1.2);
+    this.droneFilter.frequency.setTargetAtTime(180 + 700 * level, t, 1.2);
   }
 
   /** Heartbeat while holding breath; call every frame. */
