@@ -1,0 +1,189 @@
+// Synthesised game audio: no sample files. Every sound is rendered into a buffer at start-up.
+import { WolfVoice } from '../wolf/voice.js';
+
+const SPEED_OF_SOUND = 343;
+
+function renderBuffer(ctx, seconds, fn, channels = 1) {
+  const sr = ctx.sampleRate, n = Math.max(1, Math.floor(seconds * sr));
+  const buf = ctx.createBuffer(channels, n, sr);
+  for (let c = 0; c < channels; c++) fn(buf.getChannelData(c), sr, n, c);
+  let peak = 0;
+  for (let c = 0; c < channels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i])); }
+  if (peak > 0) for (let c = 0; c < channels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) d[i] *= 0.95 / peak; }
+  return buf;
+}
+
+const noise = () => Math.random() * 2 - 1;
+
+export class GameAudio {
+  constructor() { this.ctx = null; this.muted = false; this.heartT = 0; }
+
+  init() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    const ctx = (this.ctx = new AudioContext());
+    this.master = ctx.createGain();
+    this.master.gain.value = 0.9;
+    this.slow = ctx.createBiquadFilter();
+    this.slow.type = 'lowpass';
+    this.slow.frequency.value = 20000;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -10; comp.ratio.value = 4; comp.attack.value = 0.002; comp.release.value = 0.25;
+    this.master.connect(this.slow).connect(comp).connect(ctx.destination);
+
+    // valley reverb
+    this.reverb = ctx.createConvolver();
+    this.reverb.buffer = renderBuffer(ctx, 3.6, (d, sr, n) => {
+      let lp = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr;
+        lp += (noise() - lp) * (0.5 - 0.4 * Math.min(1, t / 3));
+        d[i] = lp * Math.exp(-t / 0.85) * (t < 0.03 ? t / 0.03 : 1);
+      }
+    }, 2);
+    this.reverbSend = ctx.createGain();
+    this.reverbSend.gain.value = 0.55;
+    this.reverbSend.connect(this.reverb).connect(this.master);
+
+    this.buf = {
+      shot: renderBuffer(ctx, 0.9, (d, sr, n) => {
+        let lp = 0, ph = 0;
+        for (let i = 0; i < n; i++) {
+          const t = i / sr;
+          const crack = noise() * Math.exp(-t / 0.0028) * 1.3;
+          lp += (noise() - lp) * 0.09;
+          const body = lp * Math.exp(-t / 0.075) * 3.2;
+          ph += (2 * Math.PI * (70 - 35 * Math.min(1, t / 0.2))) / sr;
+          const thump = Math.sin(ph) * Math.exp(-t / 0.13) * 1.1;
+          const slap = t > 0.011 ? noise() * Math.exp(-(t - 0.011) / 0.012) * 0.5 : 0;
+          d[i] = crack + body + thump + slap;
+        }
+      }),
+      echo: renderBuffer(ctx, 1.2, (d, sr, n) => {
+        let lp = 0;
+        for (let i = 0; i < n; i++) { const t = i / sr; lp += (noise() - lp) * 0.04; d[i] = lp * Math.exp(-t / 0.25) * (t < 0.02 ? t / 0.02 : 1); }
+      }),
+      dry: this.click(ctx, [2600, 4100], 0.03, 0.5),
+      boltUp: this.click(ctx, [1800, 3100, 5200], 0.05, 0.8),
+      boltBack: this.click(ctx, [900, 2300, 3600], 0.12, 1, true),
+      boltForward: this.click(ctx, [1100, 2600, 4300], 0.1, 1, true),
+      boltDown: this.click(ctx, [2100, 3900, 6100], 0.045, 0.9),
+      roundIn: this.click(ctx, [1500, 2900], 0.06, 0.7),
+      flesh: renderBuffer(ctx, 0.25, (d, sr, n) => {
+        let lp = 0, ph = 0;
+        for (let i = 0; i < n; i++) { const t = i / sr; lp += (noise() - lp) * 0.08; ph += (2 * Math.PI * 95) / sr; d[i] = (lp * 2 + Math.sin(ph) * 0.8) * Math.exp(-t / 0.045); }
+      }),
+      snow: renderBuffer(ctx, 0.3, (d, sr, n) => {
+        let lp = 0, hp = 0;
+        for (let i = 0; i < n; i++) { const t = i / sr; const x = noise(); lp += (x - lp) * 0.25; hp = lp - hp * 0.6; d[i] = hp * Math.exp(-t / 0.06); }
+      }),
+      whoosh: renderBuffer(ctx, 1.6, (d, sr, n) => {
+        let lp = 0, bp = 0;
+        for (let i = 0; i < n; i++) {
+          const t = i / sr, u = t / 1.6;
+          const k = 0.02 + 0.12 * u;
+          lp += (noise() - lp) * k; bp += (lp - bp) * k * 0.5;
+          d[i] = (lp - bp) * Math.sin(Math.PI * Math.min(1, u * 1.2)) ;
+        }
+      }),
+      heart: renderBuffer(ctx, 0.5, (d, sr, n) => {
+        let ph = 0;
+        for (let i = 0; i < n; i++) {
+          const t = i / sr;
+          ph += (2 * Math.PI * (55 - 15 * t)) / sr;
+          const e = Math.exp(-t / 0.05) + (t > 0.2 ? 0.7 * Math.exp(-(t - 0.2) / 0.06) : 0);
+          d[i] = Math.sin(ph) * e;
+        }
+      }),
+      hurt: renderBuffer(ctx, 0.6, (d, sr, n) => {
+        let lp = 0;
+        for (let i = 0; i < n; i++) { const t = i / sr; lp += (noise() - lp) * 0.05; d[i] = lp * Math.exp(-t / 0.15) * (1 + Math.sin(t * 2 * Math.PI * 30)); }
+      }),
+    };
+
+    // wind bed
+    const wind = ctx.createBufferSource();
+    wind.buffer = renderBuffer(ctx, 8, (d, sr, n) => {
+      let lp = 0, lp2 = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr;
+        lp += (noise() - lp) * 0.02; lp2 += (lp - lp2) * 0.05;
+        const gust = 0.6 + 0.4 * Math.sin((t / 8) * Math.PI * 2 * 2) * Math.sin((t / 8) * Math.PI * 2 * 3 + 1);
+        d[i] = lp2 * gust;
+      }
+    }, 2);
+    wind.loop = true;
+    this.windGain = ctx.createGain();
+    this.windGain.gain.value = 0.12;
+    wind.connect(this.windGain).connect(this.master);
+    wind.start();
+
+    this.voice = new WolfVoice(ctx, this.master);
+    this.voice.ensure();
+  }
+
+  click(ctx, freqs, len, gain, scrape = false) {
+    return renderBuffer(ctx, len + 0.02, (d, sr, n) => {
+      let lp = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr;
+        let v = noise() * Math.exp(-t / 0.002) * 0.8;
+        for (const f of freqs) v += Math.sin(2 * Math.PI * f * t) * Math.exp(-t / (0.012 + 300 / f / 1000)) * 0.4;
+        if (scrape) { lp += (noise() - lp) * 0.3; v += lp * 0.5 * Math.sin(Math.PI * Math.min(1, t / len)); }
+        d[i] = v * gain;
+      }
+    });
+  }
+
+  play(name, { gain = 1, when = 0, rate = 1, pan = 0, reverb = 0 } = {}) {
+    if (!this.ctx || this.muted || !this.buf[name]) return;
+    const ctx = this.ctx, src = ctx.createBufferSource();
+    src.buffer = this.buf[name];
+    src.playbackRate.value = rate;
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    const p = ctx.createStereoPanner();
+    p.pan.value = Math.max(-1, Math.min(1, pan));
+    src.connect(g).connect(p).connect(this.master);
+    if (reverb > 0) { const s = ctx.createGain(); s.gain.value = reverb; p.connect(s).connect(this.reverbSend); }
+    src.start(ctx.currentTime + Math.max(0, when));
+  }
+
+  gunshot() {
+    this.play('shot', { gain: 1, reverb: 1 });
+    this.play('echo', { gain: 0.35, when: 0.62, rate: 0.9 });
+    this.play('echo', { gain: 0.18, when: 1.35, rate: 0.8, pan: -0.4 });
+    this.play('echo', { gain: 0.12, when: 2.1, rate: 0.75, pan: 0.5 });
+  }
+
+  /** Impact heard from the bunker: delayed by the speed of sound, quieter with range. */
+  impact(kind, distance, { immediate = false } = {}) {
+    const g = 1 / (1 + distance / 45);
+    this.play(kind, { gain: (kind === 'flesh' ? 1.4 : 0.6) * g, when: immediate ? 0 : distance / SPEED_OF_SOUND, reverb: 0.3 });
+  }
+
+  /** Wolf call at world position relative to the listener (camera). */
+  wolf(name, distance, pan, rate = 1) {
+    if (!this.ctx || this.muted) return;
+    this.voice.play(name, { gain: Math.min(1.2, 30 / (20 + distance)), pan, rate, when: distance / SPEED_OF_SOUND * 0.25 });
+  }
+
+  slowmo(on) {
+    if (!this.ctx) return;
+    const f = this.slow.frequency, t = this.ctx.currentTime;
+    f.cancelScheduledValues(t);
+    f.setTargetAtTime(on ? 700 : 20000, t, on ? 0.05 : 0.3);
+    if (on) this.play('whoosh', { gain: 0.6 });
+  }
+
+  /** Heartbeat while holding breath; call every frame. */
+  breath(holding, dt, rate = 1) {
+    if (!holding) { this.heartT = 0.15; return; }
+    this.heartT -= dt;
+    if (this.heartT <= 0) { this.heartT = 0.95 / rate; this.play('heart', { gain: 0.55 }); }
+  }
+
+  setMuted(m) {
+    this.muted = m;
+    if (this.master) this.master.gain.value = m ? 0 : 0.9;
+  }
+}

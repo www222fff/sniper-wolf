@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <link rel="icon" href="data:,">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>雪狼 · 模型工作台</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #05070c; overflow: hidden; font-family: -apple-system, "PingFang SC", sans-serif; }
+    canvas { display: block; }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #9fb0cc; font-size: 15px; letter-spacing: .1em; background: #05070c; transition: opacity .6s; z-index: 5; }
+    #loading.done { opacity: 0; pointer-events: none; }
+    #stats { position: fixed; left: 14px; bottom: 12px; color: #c8d3e6; font: 12px/1.55 ui-monospace, Menlo, monospace; background: rgba(6,10,18,.55); padding: 8px 11px; border-radius: 6px; white-space: pre; pointer-events: none; }
+    #title { position: fixed; left: 16px; top: 12px; color: #dfe6f2; pointer-events: none; }
+    #title b { font-size: 18px; letter-spacing: .2em; font-weight: 600; }
+    #title span { display: block; font-size: 12px; color: #8796ad; margin-top: 3px; letter-spacing: .05em; }
+    body.capture #stats, body.capture #title, body.capture .lil-gui { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="loading">正在生成狼的骨骼、网格与毛发…</div>
+  <div id="title"><b>雪 狼</b><span>Canis lupus · 程序化建模 · 毛发 · 骨骼动画</span></div>
+  <div id="stats"></div>
+  <script type="module" src="/src/wolf-viewer.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+import puppeteer from 'puppeteer-core';
+const b = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: 'new', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const p = await b.newPage(); await p.setViewport({ width: 1280, height: 800 });
+const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+const t0 = Date.now();
+await p.goto(process.argv[2], { waitUntil: 'load' });
+await p.waitForFunction('window.__ready === true', { timeout: 90000 });
+console.log('ready in', ((Date.now() - t0) / 1000).toFixed(1) + 's', errs.length ? errs : 'no errors');
+await new Promise((r) => setTimeout(r, 1500));
+await p.screenshot({ path: '/tmp/game/remote.png' });
+await b.close();

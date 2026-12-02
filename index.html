@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>孤堡 · 雪夜狙狼</title>
+  <style>
+    :root { --ink: #dfe8f6; --dim: rgba(223, 232, 246, 0.55); --accent: #ffb25e; --red: #ff4d3d; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #03050a; color: var(--ink);
+      font-family: -apple-system, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif; user-select: none; }
+    canvas { display: block; }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #03050a; z-index: 50; transition: opacity 0.8s; }
+    #loading.done { opacity: 0; pointer-events: none; }
+    #loading div { text-align: center; letter-spacing: 0.3em; }
+    #loading h1 { font-weight: 200; font-size: 28px; margin: 0 0 14px; }
+    #loading p { color: var(--dim); font-size: 12px; letter-spacing: 0.25em; }
+
+    .hud { position: fixed; inset: 0; pointer-events: none; }
+    .hud > * { position: absolute; }
+    .scope-mask, .scope-reticle, .scope-info { opacity: 0; transition: opacity 0.08s; }
+    .scope-mask { left: 0; top: 0; }
+    .scope-reticle { left: 0; top: 0; }
+    .hud.scoped .scope-mask, .hud.scoped .scope-reticle, .hud.scoped .scope-info { opacity: 1; }
+    .scope-info { left: 50%; top: 50%; transform: translate(-50%, 0); margin-top: calc(min(100vw, 100vh) * 0.3); text-align: center;
+      font: 500 12px ui-monospace, Menlo, monospace; letter-spacing: 0.18em; color: rgba(255, 120, 90, 0.85); text-shadow: 0 0 6px rgba(255, 60, 30, 0.5); }
+    .scope-info .zoom { color: rgba(220, 230, 255, 0.45); text-shadow: none; margin-top: 4px; }
+    .breath { width: 120px; height: 3px; margin: 8px auto 0; background: rgba(255, 255, 255, 0.12); }
+    .breath i { display: block; height: 100%; background: rgba(170, 200, 255, 0.6); }
+    .breath.holding i { background: rgba(120, 220, 255, 0.95); box-shadow: 0 0 6px rgba(120, 220, 255, 0.8); }
+    .hip-dot { left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: rgba(255, 255, 255, 0.7);
+      box-shadow: 0 0 3px #000; opacity: 0; }
+    .hud.playing:not(.scoped):not(.cinema) .hip-dot { opacity: 0.8; }
+
+    .hud-top { left: 28px; right: 28px; top: 22px; display: flex; justify-content: space-between; opacity: 0; transition: opacity 0.5s; }
+    .hud-bottom { left: 28px; right: 28px; bottom: 24px; display: flex; justify-content: space-between; align-items: flex-end; opacity: 0; transition: opacity 0.5s; }
+    .hud.playing .hud-top, .hud.playing .hud-bottom { opacity: 1; }
+    .hud.cinema .hud-top, .hud.cinema .hud-bottom, .hud.cinema .feed { opacity: 0; }
+    .wave { font-size: 14px; letter-spacing: 0.2em; text-shadow: 0 1px 6px #000; }
+    .wave b { font-size: 26px; font-weight: 300; margin: 0 4px; }
+    .wave span { color: var(--dim); font-size: 12px; }
+    .score { text-align: right; text-shadow: 0 1px 6px #000; }
+    .score b { display: block; font-size: 30px; font-weight: 200; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
+    .score span { color: var(--dim); font-size: 12px; letter-spacing: 0.2em; }
+    .health { width: 260px; font-size: 11px; letter-spacing: 0.3em; color: var(--dim); }
+    .health b { display: block; height: 4px; margin-top: 8px; background: rgba(255, 255, 255, 0.12); }
+    .health b i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #d7e5ff, #9fbfff); transition: width 0.3s; }
+    .health.low b i { background: linear-gradient(90deg, #ff6a4d, #ff3d2e); animation: pulse 0.9s infinite; }
+    @keyframes pulse { 50% { opacity: 0.45; } }
+    .ammo { text-align: right; font-size: 11px; letter-spacing: 0.25em; color: var(--dim); }
+    .ammo .rounds { display: flex; gap: 6px; justify-content: flex-end; margin-bottom: 8px; }
+    .ammo .rounds i { width: 7px; height: 30px; border-radius: 3px 3px 1px 1px; border: 1px solid rgba(255, 210, 140, 0.35); }
+    .ammo .rounds i.full { background: linear-gradient(180deg, #e9c27a, #9c7434 60%, #6d5126); border-color: transparent; box-shadow: 0 0 6px rgba(255, 190, 100, 0.25); }
+    .feed { right: 28px; top: 92px; width: 440px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; transition: opacity 0.3s; }
+    .feed .item { font-size: 13px; letter-spacing: 0.08em; padding: 6px 12px; background: linear-gradient(90deg, transparent, rgba(0, 0, 0, 0.55));
+      text-shadow: 0 1px 4px #000; transition: opacity 0.7s, transform 0.7s; animation: in 0.25s ease-out; }
+    .feed .item b { color: var(--accent); margin-left: 6px; font-weight: 600; }
+    .feed .item.head { color: #ffd6a0; }
+    .feed .item.head b { color: #ffcf6e; }
+    .feed .item.hit { color: var(--dim); }
+    .feed .item.out { opacity: 0; transform: translateX(20px); }
+    @keyframes in { from { opacity: 0; transform: translateX(30px); } }
+    .hint { left: 50%; bottom: 96px; transform: translateX(-50%); font-size: 13px; letter-spacing: 0.25em; color: var(--dim); text-shadow: 0 1px 6px #000; transition: opacity 0.6s; opacity: 0; }
+    .hitmarker { left: 50%; top: 50%; width: 28px; height: 28px; margin: -14px 0 0 -14px; opacity: 0; }
+    .hitmarker::before, .hitmarker::after { content: ""; position: absolute; left: 50%; top: 0; width: 2px; height: 100%; margin-left: -1px;
+      background: linear-gradient(transparent 0 30%, currentColor 30% 42%, transparent 42% 58%, currentColor 58% 70%, transparent 70%); transform: rotate(45deg); }
+    .hitmarker::after { transform: rotate(-45deg); }
+    .hitmarker.hit { color: #fff; }
+    .hitmarker.kill { color: var(--red); }
+    .hitmarker.show { animation: hm 0.45s ease-out; }
+    @keyframes hm { 0% { opacity: 1; transform: scale(1.5); } 100% { opacity: 0; transform: scale(1); } }
+    .damage { inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 35%, rgba(160, 0, 0, 0.55) 100%); }
+    .letterbox i { position: fixed; left: 0; right: 0; height: 0; background: #000; transition: height 0.35s ease; }
+    .letterbox i:first-child { top: 0; } .letterbox i:nth-child(2) { bottom: 0; }
+    .letterbox span { position: fixed; left: 32px; bottom: 32px; font-size: 12px; letter-spacing: 0.5em; color: rgba(255, 200, 150, 0.75); opacity: 0; transition: opacity 0.3s; }
+    .hud.cinema .letterbox i { height: 11vh; }
+    .hud.cinema .letterbox span { opacity: 1; }
+    .banner { left: 0; right: 0; top: 30%; text-align: center; opacity: 0; transition: opacity 0.6s; text-shadow: 0 2px 16px #000; }
+    .banner.show { opacity: 1; }
+    .banner h3 { font-weight: 200; font-size: 44px; letter-spacing: 0.45em; margin: 0; }
+    .banner p { color: var(--dim); letter-spacing: 0.3em; font-size: 13px; }
+
+    .screen { inset: 0; display: grid; place-items: center; pointer-events: auto;
+      background: radial-gradient(ellipse at 50% 60%, rgba(5, 8, 16, 0.25), rgba(2, 3, 8, 0.85)); }
+    .screen.over { display: none; background: radial-gradient(ellipse at center, rgba(40, 0, 0, 0.35), rgba(2, 2, 4, 0.9)); }
+    .screen .card { text-align: center; max-width: 640px; padding: 24px; }
+    .kicker { font-size: 11px; letter-spacing: 0.6em; color: var(--accent); opacity: 0.85; }
+    .screen h1 { font-weight: 200; font-size: 64px; letter-spacing: 0.25em; margin: 14px 0 18px; text-shadow: 0 0 40px rgba(140, 170, 255, 0.25); }
+    .screen h1 span { color: var(--accent); margin: 0 0.1em; }
+    .story { color: var(--dim); line-height: 2; letter-spacing: 0.12em; font-size: 14px; }
+    .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 24px; margin: 26px auto; max-width: 480px; font-size: 12px; color: var(--dim); letter-spacing: 0.1em; }
+    .keys div { text-align: left; }
+    kbd { display: inline-block; min-width: 46px; margin-right: 8px; padding: 3px 6px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 4px;
+      font: 11px -apple-system, sans-serif; color: var(--ink); text-align: center; }
+    .tip { font-size: 12px; color: rgba(223, 232, 246, 0.4); line-height: 1.8; letter-spacing: 0.05em; }
+    button.start { margin-top: 22px; padding: 14px 48px; background: transparent; color: var(--ink); border: 1px solid rgba(255, 255, 255, 0.4);
+      font-size: 15px; letter-spacing: 0.6em; text-indent: 0.6em; cursor: pointer; transition: all 0.25s; }
+    button.start:hover { background: rgba(255, 178, 94, 0.12); border-color: var(--accent); color: #fff; box-shadow: 0 0 30px rgba(255, 178, 94, 0.25); }
+    .best { margin-top: 16px; font-size: 12px; color: var(--dim); letter-spacing: 0.3em; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin: 26px 0; }
+    .stats b { display: block; font-size: 34px; font-weight: 200; }
+    .stats span { font-size: 11px; color: var(--dim); letter-spacing: 0.3em; }
+    .pause h2 { font-weight: 200; letter-spacing: 0.5em; }
+    .pause p { color: var(--dim); letter-spacing: 0.3em; }
+    body.capture .screen.title { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="loading"><div><h1>孤堡 · 雪夜狙狼</h1><p>载入中…</p></div></div>
+  <script>if (location.search.includes('capture')) document.body.classList.add('capture');</script>
+  <script type="module" src="/src/game/main.js"></script>
+</body>
+</html>
