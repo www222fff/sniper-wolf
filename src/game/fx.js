@@ -69,16 +69,18 @@ export class Particles {
     }
   }
 
-  blood(p, dir, n = 50) {
+  blood(p, dir, n = 50, mist = 8) {
     const v = new V3();
     for (let i = 0; i < n; i++) {
       v.copy(dir).multiplyScalar(2 + Math.random() * 5).add(new V3(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).multiplyScalar(2.2));
       const dark = 0.12 + Math.random() * 0.12;
       this.emit(p, v, { color: [dark * 1.1, dark * 0.08, dark * 0.08], alpha: 0.95, size: 0.012 + Math.random() * 0.03, life: 0.6 + Math.random() * 0.6, kind: 1 });
     }
-    for (let i = 0; i < 8; i++) {
-      v.copy(dir).multiplyScalar(0.6 + Math.random()).add(new V3(Math.random() - 0.5, Math.random() * 0.3, Math.random() - 0.5));
-      this.emit(p, v, { color: [0.18, 0.02, 0.02], alpha: 0.35, size: 0.1 + Math.random() * 0.12, life: 0.5 + Math.random() * 0.5, kind: 0, grow: 0.6 });
+    for (let i = 0; i < mist; i++) {
+      // past the first 8 puffs, half the mist blows back out of the entry wound
+      const back = i >= 8 && i % 2 ? -0.7 : 1;
+      v.copy(dir).multiplyScalar((0.6 + Math.random()) * back).add(new V3(Math.random() - 0.5, Math.random() * 0.3, Math.random() - 0.5));
+      this.emit(p, v, { color: back < 0 ? [0.22, 0.03, 0.03] : [0.18, 0.02, 0.02], alpha: back < 0 ? 0.5 : 0.35, size: 0.1 + Math.random() * 0.12, life: 0.5 + Math.random() * 0.5, kind: 0, grow: 0.6 });
     }
   }
 

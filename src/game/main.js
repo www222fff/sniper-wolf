@@ -201,7 +201,7 @@ function onHit(b, hit) {
   const wasMoving = agent.anim.speed > 1.5;
   const killed = agent.damage(hit.zone, dir);
   P.hits++;
-  particles.blood(b.pos, dir, killed ? 70 : 40);
+  particles.blood(b.pos, dir, killed ? 70 : 40, kc.active ? 26 : 8);
   decals.add('blood', _tmp.copy(b.pos).addScaledVector(dir, 0.6 + Math.random()), 0.35 + Math.random() * 0.3);
   audio.impact('flesh', dist, { immediate: kc.active });
   hud.hitMarker(killed);
