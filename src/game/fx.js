@@ -92,6 +92,20 @@ export class Particles {
     }
   }
 
+  /** Enemy rifle seen from far off: a short over-bright flash and a lingering grey puff. */
+  muzzleFlash(p, dir) {
+    const v = new V3(), q = new V3();
+    for (let i = 0; i < 6; i++) {
+      q.copy(p).addScaledVector(dir, 0.05 + i * 0.07);
+      v.copy(dir).multiplyScalar(3).add(new V3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5));
+      this.emit(q, v, { color: [5, 3.2, 1.3], alpha: 1, size: 0.22 - i * 0.025, life: 0.05 + Math.random() * 0.03, kind: 0 });
+    }
+    for (let i = 0; i < 4; i++) {
+      v.copy(dir).multiplyScalar(1.2 + Math.random() * 2.5).add(new V3(Math.random() - 0.5, Math.random() * 0.6, Math.random() - 0.5).multiplyScalar(0.7));
+      this.emit(p, v, { color: [0.42, 0.44, 0.47], alpha: 0.05, size: 0.2 + Math.random() * 0.2, life: 1.6 + Math.random(), kind: 2, grow: 1.4 });
+    }
+  }
+
   update(dt, height) {
     for (let i = 0; i < this.max; i++) {
       if (this.col[i * 4 + 3] <= 0 && this.age[i] >= this.life[i]) continue;

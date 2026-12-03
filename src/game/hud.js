@@ -131,7 +131,7 @@ export class HUD {
     this.ammoEl.innerHTML = `<div class="rounds">${s}</div><span>${busy ? '上膛中…' : chambered ? '已上膛' : mag ? '拉栓' : '按 R 装弹'}</span>`;
   }
   setHealth(h) { this.healthBar.style.width = Math.max(0, h) + '%'; this.healthWrap.classList.toggle('low', h < 35); }
-  setWave(n, left) { this.waveEl.innerHTML = n ? `第 <b>${n}</b> 波 <span>· 剩余 ${left} 只</span>` : '<span>狼群即将出现…</span>'; }
+  setWave(n, wolves, soldiers) { this.waveEl.innerHTML = n ? `第 <b>${n}</b> 波 <span>· 狼 ${wolves} · 日军 ${soldiers}</span>` : '<span>敌人即将出现…</span>'; }
   setScore(s, kills) { this.scoreEl.innerHTML = `<b>${s.toLocaleString()}</b><span>击杀 ${kills}</span>`; }
   setHint(t) { this.hint.textContent = t || ''; this.hint.style.opacity = t ? 1 : 0; }
 
@@ -173,7 +173,7 @@ export class HUD {
       <div class="card">
         <div class="kicker">LONE BUNKER · SNOW NIGHT</div>
         <h1>孤堡<span>·</span>雪夜狙狼</h1>
-        <p class="story">暴风雪切断了补给线。你守着林边最后一座碉堡，<br>饥饿的狼群正从黑暗的林线里走出来。</p>
+        <p class="story">暴风雪切断了补给线。你守着林边最后一座碉堡，<br>饥饿的狼群和日军正从黑暗的林线里走出来。</p>
         <div class="keys">
           <div><kbd>鼠标</kbd>瞄准</div><div><kbd>右键</kbd>开镜</div><div><kbd>左键</kbd>射击</div>
           <div><kbd>滚轮</kbd>倍率 4/8/16×</div><div><kbd>Shift</kbd>屏息稳枪</div><div><kbd>R</kbd>装弹</div>

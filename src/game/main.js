@@ -7,6 +7,8 @@ import { createWorld, rng } from './world.js';
 import { createBunker, BUNKER } from './bunker.js';
 import { createRifle } from './rifle.js';
 import { WolfPack, VITAL } from './wolves.js';
+import { SoldierSquad } from './soldiers.js';
+import { Horde } from './horde.js';
 import { Ballistics } from './ballistics.js';
 import { Particles, Decals, createSnowfall } from './fx.js';
 import { GameAudio } from './audio.js';
@@ -20,7 +22,7 @@ const YAW_LIMIT = 1.02, PITCH_MIN = -0.6, PITCH_MAX = 0.3;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const V3 = THREE.Vector3;
-const ZONE_NAME = { head: '头部', neck: '颈部', chest: '胸腔', body: '躯干', leg: '腿部' };
+const ZONE_NAME = { head: '头部', neck: '颈部', chest: '胸腔', body: '躯干', leg: '腿部', arm: '手臂' };
 const fovForZoom = (m) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(HIP_FOV / 2)) / m));
 
 // ---------------------------------------------------------------- renderer
@@ -53,12 +55,14 @@ camera.position.copy(eye);
 setLoading('锻造步枪…'); await nextFrame();
 const rifle = createRifle(renderer);
 
-setLoading('狼群正在林中集结…'); await nextFrame();
-const pack = new WolfPack(scene, world, {
+setLoading('狼群与日军正在林中集结…'); await nextFrame();
+const wolves = new WolfPack(scene, world, {
   count: Number(params.get('wolves') || 8),
   resolution: Number(params.get('res') || 0.009),
   shells: Number(params.get('shells') || 24),
 });
+const squad = new SoldierSquad(scene, world, { count: Number(params.get('soldiers') || 6) });
+const pack = new Horde(wolves, squad);
 
 const particles = new Particles(scene);
 const decals = new Decals(scene, world.height);
@@ -207,6 +211,7 @@ function onHit(b, hit) {
   const dir = b.vel.clone().normalize();
   const wasMoving = agent.anim.speed > 1.5;
   const killed = agent.damage(hit.zone, dir);
+  const soldier = agent.kind === 'soldier';
   P.hits++;
   particles.blood(b.pos, dir, killed ? 70 : 40, kc.active ? 26 : 8);
   decals.add('blood', _tmp.copy(b.pos).addScaledVector(dir, 0.6 + Math.random()), 0.35 + Math.random() * 0.3);
@@ -219,13 +224,13 @@ function onHit(b, hit) {
     P.longest = Math.max(P.longest, dist);
     const pts = 100 + (head ? 150 : hit.zone === 'chest' ? 50 : 0) + Math.round(dist * 0.6) + (wasMoving ? 60 : 0);
     P.score += pts;
-    hud.feed(`${head ? '爆头击杀' : ZONE_NAME[hit.zone] + '击杀'} · ${dist.toFixed(0)} 米${wasMoving ? ' · 移动目标' : ''} <b>+${pts}</b>`, head ? 'head' : 'kill');
+    hud.feed(`${head ? '爆头击杀' : ZONE_NAME[hit.zone] + '击杀'} · ${soldier ? '日军' : '狼'} · ${dist.toFixed(0)} 米${wasMoving ? ' · 移动目标' : ''} <b>+${pts}</b>`, head ? 'head' : 'kill');
     const chest = agent.zones[4].world;
     setTimeout(() => decals.add('blood', chest, 1.1 + Math.random() * 0.4, { grow: 5 }), 500);
-    for (const o of pack.alive) if (o.position.distanceTo(agent.position) < 22 && Math.random() < 0.5 && o.state !== 'attack') o.setState('flee');
+    for (const o of pack.alive) if (o.kind === 'wolf' && o.position.distanceTo(agent.position) < 22 && Math.random() < 0.5 && o.state !== 'attack') o.setState('flee');
   } else {
     P.score += 25;
-    hud.feed(`命中${ZONE_NAME[hit.zone]} · ${dist.toFixed(0)} 米 · 狼负伤逃窜`, 'hit');
+    hud.feed(`命中${ZONE_NAME[hit.zone]} · ${dist.toFixed(0)} 米 · ${soldier ? '日军负伤后撤' : '狼负伤逃窜'}`, 'hit');
   }
   if (kc.active && kc.bullet === b) killcamImpact(b.pos, agent);
 }
@@ -235,7 +240,7 @@ function onGround(b) {
   particles.snowPuff(b.pos, dir);
   decals.add('hole', b.pos, 0.2 + Math.random() * 0.1);
   audio.impact('snow', dist, { immediate: kc.active });
-  for (const o of pack.alive) if (o.position.distanceTo(b.pos) < 7 && o.state !== 'attack' && o.state !== 'charge') o.setState('flee');
+  for (const o of pack.alive) if (o.kind === 'wolf' && o.position.distanceTo(b.pos) < 7 && o.state !== 'attack' && o.state !== 'charge') o.setState('flee');
   if (kc.active && kc.bullet === b) killcamImpact(b.pos, null);
 }
 
@@ -293,30 +298,42 @@ function updateKillcam(rdt) {
 
 // ---------------------------------------------------------------- waves
 const R = rng(11);
-function spawnWolf(first) {
-  const ag = pack.free();
+function spawnEnemy(kind) {
+  const ag = pack.free(kind);
   if (!ag) return false;
-  const a = G.packAngle + (R() - 0.5) * 0.5, r = 232 + R() * 30;
+  const soldier = kind === 'soldier';
+  const a = (soldier ? G.squadAngle : G.packAngle) + (R() - 0.5) * (soldier ? 0.35 : 0.5), r = (soldier ? 226 : 232) + R() * 30;
   const pos = new V3(Math.sin(a) * r, 0, -Math.cos(a) * r);
   const target = bunker.attackPoint((R() - 0.5) * 2.6);
+  const first = soldier ? G.firstSoldier : G.firstWolf;
   ag.spawn(pos, target, { mult: Math.min(1.3, 1 + (G.wave - 1) * 0.05), seed: R(), howl: first });
+  if (soldier && first) audio.bugle(r, panOf(pos));
+  if (soldier) G.firstSoldier = false; else G.firstWolf = false;
   return true;
 }
 function startWave(n) {
   G.wave = n;
-  G.toSpawn = 2 + n + Math.floor(n / 2);
+  G.spawnW = 2 + Math.floor(n * 0.6);
+  G.spawnS = 1 + Math.floor(n * 0.7);
+  G.toSpawn = G.spawnW + G.spawnS;
   G.spawnT = 1.2;
   G.breakT = 0;
   G.packAngle = (R() - 0.5) * 1.1;
-  G.firstOfWave = true;
+  // the infantry comes out of the trees on the other flank from the pack
+  G.squadAngle = clamp(G.packAngle + (G.packAngle > 0 ? -1 : 1) * (0.45 + R() * 0.3), -0.85, 0.85);
+  G.firstWolf = G.firstSoldier = true;
   pack.clearDead();
-  hud.showBanner(`第 ${n} 波`, n === 1 ? '狼群从林线里出现了' : `${G.toSpawn} 只狼正在逼近`);
+  hud.showBanner(`第 ${n} 波`, n === 1 ? '狼群与日军从林线里出现了' : `${G.spawnW} 只狼 · ${G.spawnS} 名日军正在逼近`);
 }
 function updateWaves(dt) {
   if (G.wave === 0) { if ((G.breakT -= dt) <= 0) startWave(1); return; }
   if (G.toSpawn > 0 && (G.spawnT -= dt) <= 0) {
-    if (spawnWolf(G.firstOfWave)) { G.toSpawn--; G.firstOfWave = false; G.spawnT = (2.2 + R() * 3.5) / (1 + G.wave * 0.08); }
-    else G.spawnT = 0.5;
+    const kind = R() * G.toSpawn < G.spawnS ? 'soldier' : 'wolf';
+    if (spawnEnemy(kind)) {
+      if (kind === 'soldier') G.spawnS--; else G.spawnW--;
+      G.toSpawn--;
+      G.spawnT = (2.2 + R() * 3.5) / (1 + G.wave * 0.08);
+    } else G.spawnT = 0.5;
   }
   if (G.toSpawn === 0 && pack.alive.length === 0) {
     if (G.breakT <= 0) {
@@ -351,17 +368,40 @@ const hooks = {
   onAttack(agent) {
     if (G.mode !== 'playing') return;
     const d = agent.position.distanceTo(eye);
-    P.health = Math.max(0, P.health - 8 * (1 + G.wave * 0.05));
-    P.shake = 0.7;
-    hud.flashDamage(1);
-    audio.wolf('growl', d, panOf(agent.position));
-    audio.play('hurt', { gain: 0.5 });
-    if (P.health <= 0) gameOver();
+    const soldier = agent.kind === 'soldier';
+    hurtPlayer((soldier ? 11 : 8) * (1 + G.wave * 0.05), 0.7);
+    if (soldier) audio.play('flesh', { gain: 0.9, pan: panOf(agent.position) * 0.5 });
+    else audio.wolf('growl', d, panOf(agent.position));
+  },
+  /** Enemy rifleman fires at the slit: odds fall with range, a wounded man shoots worse. */
+  onShoot(agent, dist) {
+    const pan = panOf(agent.position);
+    const muzzle = agent.anim.muzzle(_tmp);
+    particles.muzzleFlash(muzzle, _dir.subVectors(eye, muzzle).normalize());
+    const p = clamp(0.3 - dist / 1000, 0.06, 0.28) * (agent.wounded ? 0.6 : 1) * (dist < 5 ? 2.5 : 1);
+    const hit = G.mode === 'playing' && Math.random() < p;
+    const wall = !hit && Math.random() < 0.55;
+    audio.enemyShot(dist, pan, { near: hit || Math.random() < 0.6, wall });
+    if (wall) {
+      const s = new V3((Math.random() - 0.5) * 4.2, 0.9 + Math.random() * 1.2, -1.05).add(bunker.group.position);
+      setTimeout(() => particles.snowPuff(s, new V3(0, 0, 1), 10, 0.4), dist / 0.72);
+    }
+    if (hit) setTimeout(() => { if (G.mode === 'playing') hurtPlayer(7 + Math.random() * 6, 0.5); }, dist / 0.72);
+  },
+  onShout(agent, word) {
+    audio.shout(word, agent.position.distanceTo(eye), panOf(agent.position));
   },
   onHowl(agent) {
     audio.wolf('howl', agent.position.distanceTo(eye), panOf(agent.position), 0.92 + Math.random() * 0.16);
   },
 };
+function hurtPlayer(amount, shake) {
+  P.health = Math.max(0, P.health - amount);
+  P.shake = Math.max(P.shake, shake);
+  hud.flashDamage(1);
+  audio.play('hurt', { gain: 0.5 });
+  if (P.health <= 0) gameOver();
+}
 function panOf(p) {
   const fwd = camera.getWorldDirection(_dir).setY(0).normalize();
   const to = _tmp.subVectors(p, eye).setY(0).normalize();
@@ -533,7 +573,9 @@ function tick(rdt) {
   if (G.mode === 'playing') {
     hud.setAmmo(P.mag, P.chambered, rifle.busy);
     hud.setHealth(P.health);
-    hud.setWave(G.wave, G.toSpawn + pack.alive.length);
+    let w = 0, s = 0;
+    for (const a of pack.agents) if (a.alive) a.kind === 'soldier' ? s++ : w++;
+    hud.setWave(G.wave, (G.spawnW || 0) + w, (G.spawnS || 0) + s);
     hud.setScore(P.score, P.kills);
   }
 
@@ -601,7 +643,7 @@ window.__game = {
     const d = new V3().subVectors(target, eye);
     this.aim(Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z)));
   },
-  wolves() { return pack.agents.map((a) => ({ i: a.index, active: a.active, state: a.state, dist: +a.position.distanceTo(eye).toFixed(1), hp: a.hp, speed: +a.anim.speed.toFixed(2) })); },
+  wolves() { return pack.agents.map((a, i) => ({ i, kind: a.kind, active: a.active, state: a.state, dist: +a.position.distanceTo(eye).toFixed(1), hp: a.hp, speed: +a.anim.speed.toFixed(2) })); },
   /** Places an agent at a given range/bearing for testing. */
   place(i, dist, bearing = 0, state = 'approach') {
     const ag = pack.agents[i];

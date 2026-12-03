@@ -33,7 +33,7 @@ const DAMAGE = { head: 3, neck: 3, chest: 3, body: 1.6, leg: 1 };
 export const VITAL = new Set(['head', 'neck', 'chest']);
 
 /** Closest-approach test of segment a->b against a sphere; returns t in [0,1] or -1. */
-function segSphere(a, b, c, r) {
+export function segSphere(a, b, c, r) {
   const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
   const fx = a.x - c.x, fy = a.y - c.y, fz = a.z - c.z;
   const A = dx * dx + dy * dy + dz * dz, B = 2 * (fx * dx + fy * dy + fz * dz), C = fx * fx + fy * fy + fz * fz - r * r;
@@ -46,6 +46,7 @@ function segSphere(a, b, c, r) {
 class WolfAgent {
   constructor(index, scene, world, opts) {
     this.index = index;
+    this.kind = 'wolf';
     this.world = world;
     this.wolf = createWolf({ resolution: opts.resolution, shells: opts.shells });
     this.wolf.object.visible = false;
@@ -95,6 +96,7 @@ class WolfAgent {
     this.updateZones();
   }
 
+  get object() { return this.wolf.object; }
   get position() { return this.wolf.object.position; }
   get alive() { return this.active && this.state !== 'dead'; }
 
