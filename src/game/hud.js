@@ -42,9 +42,12 @@ export class HUD {
     this.controls = el('div', 'touch-controls', root, `
       <button data-action="pause" aria-label="暂停">Ⅱ</button>
       <button data-action="skip">跳过回放</button>
-      <div class="touch-left"><button data-action="scope" aria-pressed="false">开镜</button>
-      <button data-action="zoom" aria-label="切换倍率">8×</button><button data-action="breath" aria-pressed="false">屏息</button></div>
-      <div class="touch-right"><button data-action="reload">装弹</button><button data-action="fire">开火</button></div>`);
+      <div class="touch-left"><div class="stick" role="group" aria-label="移动摇杆"><i></i></div></div>
+      <div class="touch-right"><div class="touch-row">
+        <button data-action="breath" aria-pressed="false">屏息</button>
+      </div><div class="touch-row">
+        <button data-action="scope" aria-label="按住开镜，拖动瞄准" aria-pressed="false">开镜</button><button data-action="fire">开火</button>
+      </div></div>`);
     this.pause = el('div', 'screen pause', root, '<div class="card"><h2>已暂停</h2><button class="start">继续</button><button class="start mute" aria-pressed="false">静音</button></div>');
     this.pause.style.display = 'none';
 
@@ -150,9 +153,13 @@ export class HUD {
   }
   setAmmo(mag, chambered, busy) {
     if (!this.changed('ammo', `${mag}:${chambered}:${busy}:${this.touch}`)) return;
+    if (this.touch) {
+      this.ammoEl.innerHTML = `<span class="ammo-infinity">∞</span><span>${busy || !chambered ? '拉栓中…' : '已上膛'}</span>`;
+      return;
+    }
     let s = '';
     for (let i = 0; i < 5; i++) s += `<i class="${i < mag ? 'full' : ''}"></i>`;
-    this.ammoEl.innerHTML = `<div class="rounds">${s}</div><span>${busy ? '上膛中…' : chambered ? '已上膛' : mag ? '拉栓' : this.touch ? '点装弹' : '按 R 装弹'}</span>`;
+    this.ammoEl.innerHTML = `<div class="rounds">${s}</div><span>${busy ? '上膛中…' : chambered ? '已上膛' : mag ? '拉栓' : '按 R 装弹'}</span>`;
   }
   setHealth(h) {
     if (!this.changed('health', h)) return;
@@ -205,13 +212,11 @@ export class HUD {
     button.textContent = on ? '取消静音' : '静音';
     button.setAttribute('aria-pressed', on);
   }
-  touchState(scoped, zoom, breath) {
+  touchState(scoped, breath) {
     const buttons = this.controls;
     const scope = buttons.querySelector('[data-action="scope"]');
     scope.setAttribute('aria-pressed', scoped);
-    scope.textContent = scoped ? '收镜' : '开镜';
     buttons.querySelector('[data-action="breath"]').setAttribute('aria-pressed', breath);
-    buttons.querySelector('[data-action="zoom"]').textContent = `${zoom}×`;
   }
 
   showTitle(best, onStart) {
@@ -225,8 +230,8 @@ export class HUD {
           <div><kbd>滚轮</kbd>倍率 4/8/16×</div><div><kbd>Shift</kbd>屏息稳枪</div><div><kbd>R</kbd>装弹</div>
         </div>
         <div class="keys touch-keys">
-          <div><kbd>拖屏</kbd>瞄准</div><div><kbd>开镜</kbd>切换瞄具</div><div><kbd>开火</kbd>射击</div>
-          <div><kbd>倍率</kbd>4/8/16×</div><div><kbd>长按</kbd>屏息</div><div><kbd>装弹</kbd>补充弹仓</div>
+          <div><kbd>左摇杆</kbd>移动</div><div><kbd>右滑</kbd>瞄准</div><div><kbd>按住</kbd>开镜</div>
+          <div><kbd>开镜</kbd>固定 8×</div><div><kbd>开火</kbd>射击</div><div><kbd>∞</kbd>无限弹药</div>
         </div>
         <p class="tip">子弹有下坠和飞行时间：远距离要抬高瞄准点，移动目标要提前量。镜内刻度为密位（mil），1 mil 在 100 米处约 10 厘米。</p>
         <button class="start">进入碉堡</button>

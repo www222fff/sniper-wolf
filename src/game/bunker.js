@@ -217,10 +217,23 @@ export function createBunker(groundY, rnd = Math.random) {
   group.add(flash);
 
   let flicker = 0;
+  const slitProbe = new THREE.Raycaster();
+  const margin = 0.22, roam = B.slitIn.x - margin;
   return {
     group,
     flash,
     lamp,
+    /** Stay on the firing line, clear of the inner wall and lantern. */
+    constrainEye(p) {
+      p.x = THREE.MathUtils.clamp(p.x, group.position.x - roam, group.position.x + roam);
+      p.z = THREE.MathUtils.clamp(p.z, group.position.z + B.innerZ + margin, group.position.z + 0.15);
+    },
+    /** Use the same concrete mesh as the camera sees. Only the local wall can block this ray. */
+    shotBlock(origin, direction) {
+      slitProbe.set(origin, direction);
+      slitProbe.far = 4;
+      return slitProbe.intersectObject(shell, false)[0]?.point ?? null;
+    },
     /** World-space point in front of the embrasure where wolves try to get at the shooter. */
     attackPoint: (x) => new THREE.Vector3(x, 0, zo - 1.7).add(group.position),
     /** Where a wolf stands to rear up against the sill sandbags at lateral offset x, facing +z. */

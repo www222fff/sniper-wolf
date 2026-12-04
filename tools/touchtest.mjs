@@ -33,15 +33,16 @@ try {
   };
   const read = () => page.evaluate(() => {
     const { P, G, kc, camera, audio } = window.__game;
-    return { yaw: P.yaw, pitch: P.pitch, viewX: -camera.matrixWorld.elements[8], shots: P.shots, shift: P.shift,
+    return { yaw: P.yaw, pitch: P.pitch, viewX: -camera.matrixWorld.elements[8], x: camera.position.x, z: camera.position.z,
+      shots: P.shots, shift: P.shift, scoped: P.scoped,
       zoom: P.zoomI, mag: P.mag, paused: G.paused, mode: G.mode, replay: kc.active, locks: window.lockAttempts,
       audio: audio.ctx?.state, muted: audio.muted, playingCues: audio.sources.size, t: G.time };
   });
   await page.evaluateOnNewDocument(() => {
     window.lockAttempts = 0;
     window.touchTrace = [];
-    for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'click']) document.addEventListener(type, (e) => {
-      window.touchTrace.push([type, e.pointerId, e.button, e.target.dataset?.action || e.target.className, window.__game?.G.paused]);
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) document.addEventListener(type, (e) => {
+      window.touchTrace.push([type, e.pointerId, e.button, e.target.dataset?.action || e.target.className || e.target.tagName, e.clientX, e.clientY]);
     });
     HTMLCanvasElement.prototype.requestPointerLock = () => { window.lockAttempts++; };
   });
@@ -55,35 +56,58 @@ try {
   assert.equal((await read()).mode, 'playing');
   assert.equal(await page.evaluate(() => window.__game.stats().mobileQuality), true);
 
-  const aim = { x: 175, y: 430, id: 1 };
-  await tap(action('scope', 2));
-  await tap(action('zoom', 2));
-  assert.equal((await read()).zoom, 2);
-  await page.evaluate(() => window.__game.advance(0.35));
-  const breath = await action('breath', 2);
+  assert.equal(await page.$('[data-action="zoom"], [data-action="reload"]'), null);
+  const aim = { x: 255, y: 430, id: 1 };
+  const scope = await action('scope', 2);
+  assert(scope.x > 195 && (await action('fire')).x > scope.x);
+  const stick = await point('.stick', 4);
+  assert(stick.x < 195);
+  const moving = { ...stick, x: stick.x + 23, y: stick.y - 22 };
   let before = await read();
-  await touch('touchStart', aim);
-  await touch('touchStart', aim, breath);
+  await touch('touchStart', stick);
+  await touch('touchMove', moving);
+  await page.evaluate(() => window.__game.advance(0.12));
+  const movedPlayer = await read();
+  assert(movedPlayer.x > before.x + 0.1 && movedPlayer.z < before.z - 0.1, 'right and up move +X and -Z at the default view');
+  await touch('touchStart', moving, scope);
+  await page.evaluate(() => window.__game.advance(0.4));
+  assert((await read()).scoped && (await read()).zoom === 1);
+  await touch('touchStart', moving, scope, aim);
+  before = await read();
   const moved = { ...aim, x: aim.x + 55, y: aim.y - 20 };
-  await touch('touchMove', moved, breath);
+  await touch('touchMove', moving, scope, moved);
+  await page.waitForFunction((yaw) => window.__game.P.yaw !== yaw, { timeout: 1500 }, before.yaw);
   const after = await read();
-  assert(after.yaw < before.yaw && after.pitch > before.pitch, 'right and upward drag aim right and upward');
+  assert(after.yaw < before.yaw - 0.065 && after.pitch > before.pitch, `scoped aim did not respond: ${JSON.stringify({ before, after, trace: await page.evaluate(() => window.touchTrace.slice(-12)) })}`);
   assert(after.viewX > before.viewX, 'view and shot ray must update before the next animation frame');
-  assert.equal(after.shift, true);
-  await touch('touchStart', moved, breath, await action('fire', 3));
-  assert.equal((await read()).shots, 1, 'fire works while aim and breath are both held');
+  await touch('touchStart', moving, scope, moved, await action('fire', 3));
+  assert.equal((await read()).shots, 1, 'fire works while moving, aiming and holding scope');
   await touch('touchCancel');
-  assert.equal((await read()).shift, false);
+  const released = await read();
+  assert.equal(released.scoped, false);
+  await page.evaluate(() => window.__game.advance(1.2));
+  assert.equal((await read()).x, released.x, 'cancel stops joystick movement');
 
-  await page.evaluate(() => window.__game.advance(1.7));
-  await tap(action('reload', 2));
-  assert(await page.evaluate(() => window.__game.rifle.state.reload >= 0));
-  await page.evaluate(() => window.__game.advance(4.5));
+  await touch('touchStart', scope);
+  const fire = await action('fire', 2);
+  const preSlide = await read();
+  await touch('touchMove', fire);
+  await page.waitForFunction((shots) => window.__game.P.shots > shots, { timeout: 1500 }, preSlide.shots);
+  const slide = await read();
+  assert(slide.scoped && slide.shots === 2 && slide.yaw === preSlide.yaw, 'slide from scope to fire without losing aim');
+  await touch('touchEnd');
+  assert.equal((await read()).scoped, false);
+  for (let i = 0; i < 5; i++) {
+    await page.evaluate(() => window.__game.advance(1.15));
+    await tap(action('fire'));
+  }
+  assert.equal((await read()).shots, 7);
   assert.equal((await read()).mag, 5);
+  assert(await page.$('.ammo-infinity'));
 
-  await touch('touchStart', await action('breath', 5));
+  await touch('touchStart', await action('scope', 5));
   await viewport(844, 390);
-  await page.waitForFunction(() => innerWidth > innerHeight && !window.__game.P.shift);
+  await page.waitForFunction(() => innerWidth > innerHeight && !window.__game.P.scoped);
   await touch('touchCancel');
   await tap(action('pause'));
   before = await read();
@@ -98,6 +122,12 @@ try {
 
   const prediction = await page.evaluate(() => {
     const g = window.__game;
+    g.start();
+    g.aim(0, -0.5);
+    g.frame();
+    g.fire();
+    if (g.ballistics.bullets.length !== 0 || g.P.shots !== 1) throw new Error('Bunker wall did not stop the shot');
+    g.start();
     const agent = g.place(8, 92, 0, 'shoot');
     agent.shotT = 99;
     agent.anim.stance = 'aim';
@@ -154,7 +184,7 @@ try {
   assert(await page.evaluate(() => window.__game.audio.sources.size === 0 && !window.__game.rifle.busy));
   assert.equal((await read()).locks, 0);
   assert.deepEqual(errors, []);
-  console.log('Touch: multi-pointer aim/fire/breath, scope/zoom/reload, rotate, pause/mute/audio, soldier hit/replay, restart, and no pointer lock');
+  console.log('Touch: joystick, scoped drag & slide-to-fire, unlimited rounds, wall collision, rotate, pause/audio, hit/replay and restart');
 } finally {
   await browser.close();
 }

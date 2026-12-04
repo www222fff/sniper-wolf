@@ -56,6 +56,7 @@ const h0 = world.height(0, 0);
 const bunker = createBunker(h0, rng(3));
 scene.add(bunker.group);
 const eye = BUNKER.eye.clone().add(bunker.group.position);
+const startEye = eye.clone();
 camera.position.copy(eye);
 
 setLoading('锻造步枪…'); await nextFrame();
@@ -141,21 +142,24 @@ addEventListener('resize', resize);
 const canvas = renderer.domElement;
 const locked = () => document.pointerLockElement === canvas;
 const canAct = () => G.mode === 'playing' && !G.paused;
+const moveInput = new THREE.Vector2();
+const moveForward = new V3(), moveRight = new V3();
 const touchInput = bindTouch(canvas, hud.controls, {
   active: () => touchMode && canAct() && !kc.active,
   enabled: (action) => touchMode && canAct() && (kc.active ? action === 'skip' : action !== 'skip'),
   look(dx, dy) {
-    const s = 1.7 / Math.max(280, Math.min(innerWidth, innerHeight)) * (P.fov / HIP_FOV);
+    // Predictable sensitivity even while the lens is transitioning; scoped aim is still finer.
+    const s = (P.scoped ? 0.53 : 3.2) / Math.max(280, Math.min(innerWidth, innerHeight));
     look(-dx * s, -dy * s);
   },
-  fire, reload,
-  scope: () => setScoped(!P.scoped),
-  zoom: () => setZoom((P.zoomI + 1) % ZOOMS.length),
+  move: (right, forward) => moveInput.set(right, forward),
+  fire,
+  scope: setScoped,
   breath: (on) => { P.shift = on; syncTouch(); },
   pause: () => setPaused(true),
   skip: endKillcam,
 });
-function syncTouch() { if (touchMode) hud.touchState(P.scoped, ZOOMS[P.zoomI], P.shift); }
+function syncTouch() { if (touchMode) hud.touchState(P.scoped, P.shift); }
 function clearInput() {
   touchInput.reset();
   P.shift = false;
@@ -227,8 +231,9 @@ function look(dyaw, dpitch) {
   camera.updateMatrixWorld();
 }
 function setScoped(on) {
-  if (on && !P.scoped && !rifle.busy) audio.play('cloth', { gain: 0.6 });
-  P.scoped = on && !rifle.busy;
+  const allowed = on && (touchMode || !rifle.busy);
+  if (allowed && !P.scoped) audio.play('cloth', { gain: 0.6 });
+  P.scoped = allowed;
   syncTouch();
 }
 function setZoom(index) {
@@ -273,26 +278,33 @@ function aimDir(out) { return camera.getWorldDirection(out); }
 function fire() {
   if (G.mode !== 'playing' || G.paused || kc.active) return;
   if (!P.chambered || rifle.busy) { audio.play('dry', { gain: 0.5 }); return; }
-  P.chambered = false; P.mag--; P.shots++;
+  P.chambered = false;
+  if (!touchMode) P.mag--;
+  P.shots++;
   const origin = camera.getWorldPosition(new V3());
   const dir = aimDir(new V3());
-  const pred = ballistics.predict(origin, dir);
-  const b = ballistics.fire(origin, dir);
+  const wall = touchMode ? bunker.shotBlock(origin, ballistics.launchVelocity(dir).normalize()) : null;
+  const pred = wall ? null : ballistics.predict(origin, dir);
+  const b = wall ? null : ballistics.fire(origin, dir);
+  if (wall) {
+    audio.play('chip', { gain: 0.42 });
+    particles.snowPuff(wall, dir, 7, 0.35);
+  }
   rifle.fire();
   bunker.flash.intensity = 40;
   audio.gunshot();
   pack.alertAll();
   P.punchV += 1.5;
   P.shake = Math.max(P.shake, 0.25);
-  particles.smoke(new V3(0, 1.45, -1.9).add(bunker.group.position).addScaledVector(dir, 0.3), dir);
-  G.boltIn = P.mag > 0 ? 0.35 : -1;
-  if (P.mag === 0) hud.setHint(touchMode ? '弹仓已空 · 点装弹' : '弹仓已空 · 按 R 装弹');
+  if (!wall) particles.smoke(new V3(eye.x, 1.45 + bunker.group.position.y, -1.9).addScaledVector(dir, 0.3), dir);
+  G.boltIn = touchMode ? 0 : P.mag > 0 ? 0.35 : -1;
+  if (!touchMode && P.mag === 0) hud.setHint('弹仓已空 · 按 R 装弹');
   const far = pred && pred.agent && pred.point.distanceTo(origin) > 70;
   if (far && VITAL.has(pred.zone) && (pred.zone === 'head' || Math.random() < 0.55 || params.has('killcam'))) startKillcam(b, pred);
 }
 
 function reload() {
-  if (!canAct() || kc.active || rifle.busy || P.mag >= 5) return;
+  if (touchMode || !canAct() || kc.active || rifle.busy || P.mag >= 5) return;
   setScoped(false);
   rifle.reload();
   audio.play('boltUp', { gain: 0.6 });
@@ -531,13 +543,16 @@ function startGame(pointerType) {
   pending.length = 0;
   playTime = 0;
   resetPlayer();
+  eye.copy(startEye);
+  camera.position.copy(eye);
+  camera.updateMatrixWorld();
   rifle.reset();
   syncTouch();
   pack.reset(); ballistics.clear(); particles.clear(); decals.clear();
   endKillcam();
   G.mode = 'playing'; G.wave = 0; G.breakT = 2.5; G.timeScale = 1; G.boltIn = -1;
   hud.hideTitle(); hud.hideGameOver(); setPaused(!touchMode && !MANUAL && !locked()); hud.playing(true);
-  hud.setHint(touchMode ? '拖屏瞄准 · 按住屏息' : '右键开镜 · 滚轮变倍 · Shift 屏息');
+  hud.setHint(touchMode ? '左摇杆移动 · 右手瞄准' : '右键开镜 · 滚轮变倍 · Shift 屏息');
   clearTimeout(G.hintTimer);
   G.hintTimer = setTimeout(() => { if (P.mag > 0) hud.setHint(''); }, 6000);
   relock();
@@ -618,8 +633,16 @@ function tick(rdt) {
   P.fov = damp(P.fov, scoped ? fovForZoom(ZOOMS[P.zoomI]) : HIP_FOV, 16, rdt);
   camera.fov = P.fov;
   camera.updateProjectionMatrix();
-  camera.position.copy(eye);
   camera.rotation.set(P.pitch + swayY + P.punch + (Math.random() - 0.5) * sh, P.yaw + swayX + (Math.random() - 0.5) * sh, 0, 'YXZ');
+  if (touchMode && playing && !kc.active && moveInput.lengthSq() > 0) {
+    camera.getWorldDirection(moveForward).setY(0).normalize();
+    // Forward -Z crossed with world up gives +X for right at the default view.
+    moveRight.crossVectors(moveForward, UP);
+    const step = (scoped ? 1.15 : 2.45) * rdt;
+    eye.addScaledVector(moveForward, moveInput.y * step).addScaledVector(moveRight, moveInput.x * step);
+    bunker.constrainEye(eye);
+  }
+  camera.position.copy(eye);
   camera.updateMatrixWorld();
 
   // weapon
@@ -648,7 +671,10 @@ function tick(rdt) {
 
   // rangefinder + shadow focus + snowfall volume
   const fwd = aimDir(_dir);
-  if ((P.rangeT -= rdt) <= 0 && scoped) { P.rangeT = 0.12; P.range = measureRange(eye, fwd); }
+  if ((P.rangeT -= rdt) <= 0 && scoped) {
+    P.rangeT = 0.12;
+    P.range = touchMode && bunker.shotBlock(eye, fwd) ? 0 : measureRange(eye, fwd);
+  }
   const activeCam = kc.active ? kc.cam : camera;
   const view = kc.active ? `replay-${kc.phase}` : scoped ? 'scope' : 'hip';
   const refresh = !mobileQuality || shadowMode !== view || G.time >= shadowAt;
