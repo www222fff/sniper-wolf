@@ -4,7 +4,6 @@ export function bindTouch(canvas, controls, actions) {
   const stick = controls.querySelector('.stick'), knob = stick.firstElementChild;
   const scope = controls.querySelector('[data-action="scope"]');
   const breathButton = controls.querySelector('[data-action="breath"]');
-  const fireButton = controls.querySelector('[data-action="fire"]');
   let aim = null;
   function release(id) {
     const state = held.get(id);
@@ -38,11 +37,7 @@ export function bindTouch(canvas, controls, actions) {
       Object.assign(state, { cx: x + width / 2, cy: y + height / 2, radius: width * 0.32 });
       moveStick(state, event);
     }
-    if (role === 'scope') {
-      state.scope = scope.getBoundingClientRect();
-      state.fire = fireButton.getBoundingClientRect();
-      actions.scope(true);
-    }
+    if (role === 'scope') actions.scope(true);
     if (role === 'breath') actions.breath(true);
   }
   function move(event) {
@@ -51,15 +46,7 @@ export function bindTouch(canvas, controls, actions) {
     if (state.role === 'move') { moveStick(state, event); return; }
     const x = event.clientX, y = event.clientY, dx = x - state.x, dy = y - state.y;
     state.x = x; state.y = y;
-    if (state.role === 'scope') {
-      // Sliding across the button row fires without swinging the camera. Drag above the row to aim.
-      const { scope: s, fire: f } = state;
-      const inRow = x >= s.left && x <= f.right && y >= Math.min(s.top, f.top) && y <= Math.max(s.bottom, f.bottom);
-      const over = inRow && document.elementFromPoint(x, y) === fireButton;
-      if (over && !state.overFire) actions.fire();
-      state.overFire = over;
-      if (!inRow && aim === null) actions.look(dx, dy);
-    } else if (aim === event.pointerId) actions.look(dx, dy);
+    if ((state.role === 'scope' && aim === null) || aim === event.pointerId) actions.look(dx, dy);
   }
   for (const [owner, role] of [[canvas, 'look'], [stick, 'move'], [scope, 'scope'], [breathButton, 'breath']]) {
     owner.addEventListener('pointerdown', (event) => capture(owner, role, event));

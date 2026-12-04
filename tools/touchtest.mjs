@@ -20,6 +20,11 @@ try {
     return { x: r.x + r.width / 2, y: r.y + r.height / 2, id };
   }, id);
   const action = (name, id) => point(`[data-action="${name}"]`, id);
+  const checkLayout = async (width, height) => {
+    const scope = await action('scope'), fire = await action('fire'), stick = await point('.stick');
+    assert(scope.x > width * 0.75 && Math.abs(scope.y - height / 2) <= 1, 'scope must be at the right edge, vertically centered');
+    assert(fire.x < width * 0.25 && Math.abs(fire.x - stick.x) <= 1 && fire.y < stick.y, 'fire must be directly above the left joystick');
+  };
   const tap = async (pt) => {
     const p = await pt;
     const hit = await page.evaluate(({ x, y }) => {
@@ -57,11 +62,10 @@ try {
   assert.equal(await page.evaluate(() => window.__game.stats().mobileQuality), true);
 
   assert.equal(await page.$('[data-action="zoom"], [data-action="reload"]'), null);
+  await checkLayout(390, 844);
   const aim = { x: 255, y: 430, id: 1 };
   const scope = await action('scope', 2);
-  assert(scope.x > 195 && (await action('fire')).x > scope.x);
   const stick = await point('.stick', 4);
-  assert(stick.x < 195);
   const moving = { ...stick, x: stick.x + 23, y: stick.y - 22 };
   let before = await read();
   await touch('touchStart', stick);
@@ -89,12 +93,13 @@ try {
   assert.equal((await read()).x, released.x, 'cancel stops joystick movement');
 
   await touch('touchStart', scope);
-  const fire = await action('fire', 2);
-  const preSlide = await read();
-  await touch('touchMove', fire);
-  await page.waitForFunction((shots) => window.__game.P.shots > shots, { timeout: 1500 }, preSlide.shots);
-  const slide = await read();
-  assert(slide.scoped && slide.shots === 2 && slide.yaw === preSlide.yaw, 'slide from scope to fire without losing aim');
+  const preDrag = await read();
+  const draggedScope = { ...scope, x: scope.x - 26, y: scope.y + 12 };
+  await touch('touchMove', draggedScope);
+  await page.waitForFunction((yaw) => window.__game.P.yaw > yaw, { timeout: 1500 }, preDrag.yaw);
+  assert((await read()).scoped && (await read()).shots === 1, 'dragging the scope aims without firing');
+  await touch('touchStart', draggedScope, await action('fire', 3));
+  assert((await read()).scoped && (await read()).shots === 2, 'left fire works while right thumb holds scope');
   await touch('touchEnd');
   assert.equal((await read()).scoped, false);
   for (let i = 0; i < 5; i++) {
@@ -109,6 +114,7 @@ try {
   await viewport(844, 390);
   await page.waitForFunction(() => innerWidth > innerHeight && !window.__game.P.scoped);
   await touch('touchCancel');
+  await checkLayout(844, 390);
   await tap(action('pause'));
   before = await read();
   await page.evaluate(() => window.__game.advance(2));
@@ -184,7 +190,7 @@ try {
   assert(await page.evaluate(() => window.__game.audio.sources.size === 0 && !window.__game.rifle.busy));
   assert.equal((await read()).locks, 0);
   assert.deepEqual(errors, []);
-  console.log('Touch: joystick, scoped drag & slide-to-fire, unlimited rounds, wall collision, rotate, pause/audio, hit/replay and restart');
+  console.log('Touch: layout in both orientations, left fire + right hold/drag scope, unlimited rounds, pause/audio, hit/replay and restart');
 } finally {
   await browser.close();
 }

@@ -114,22 +114,26 @@
     .touch-controls button { pointer-events: auto; min-width: 46px; min-height: 46px; padding: 6px;
       border: 1px solid #8797b0; border-radius: 12px; background: rgba(8,15,28,.76); color: #eef4ff; font: 500 13px system-ui; }
     .touch-controls button:active, .touch-controls button[aria-pressed="true"] { border-color: var(--accent); background: #394156; }
-    .touch-controls .touch-left, .touch-controls .touch-right { position: absolute; bottom: max(14px, env(safe-area-inset-bottom)); }
-    .touch-left { left: max(16px, env(safe-area-inset-left)); }
-    .touch-right { right: max(14px, env(safe-area-inset-right)); display: grid; gap: 7px; }
-    .touch-row { display: flex; gap: 8px; align-items: end; justify-content: end; }
+    .touch-controls .touch-left { position: absolute; left: max(16px, env(safe-area-inset-left));
+      bottom: max(14px, env(safe-area-inset-bottom)); display: grid; justify-items: center; gap: 10px; }
     .touch-controls .stick { --stick-size: clamp(88px, 26vmin, 114px); width: var(--stick-size); height: var(--stick-size);
       border: 2px solid #8797b0; border-radius: 50%; pointer-events: auto; display: grid; place-items: center; background: rgba(8,15,28,.58); }
     .touch-controls .stick i { width: 41%; height: 41%; border: 1px solid #dfe8f6; border-radius: 50%; background: #394156; pointer-events: none; }
     .touch-controls [data-action="scope"], .touch-controls [data-action="fire"] { min-width: clamp(50px, 16vmin, 68px); min-height: clamp(50px, 16vmin, 68px); border-radius: 50%; }
     .touch-controls [data-action="fire"] { color: #ffe4c1; border-color: #e7ae6e; }
+    .touch-controls [data-action="scope"], .touch-controls [data-action="breath"] {
+      position: absolute; right: max(14px, env(safe-area-inset-right)); }
+    .touch-controls [data-action="scope"] { top: 50%; transform: translateY(-50%); }
+    .touch-controls [data-action="breath"] { bottom: max(14px, env(safe-area-inset-bottom)); }
     .touch-controls [data-action="pause"], .touch-controls [data-action="skip"] { position: absolute; right: max(12px, env(safe-area-inset-right)); }
     .touch-controls [data-action="pause"] { top: max(8px, env(safe-area-inset-top)); }
     .touch-controls [data-action="skip"] { bottom: max(14px, env(safe-area-inset-bottom)); }
     .touch-game .hud-top { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); right: calc(max(12px, env(safe-area-inset-right)) + 54px); }
-    .touch-game .hud-bottom { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 126px); left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); }
-    .touch-game .health { width: min(28vw, 150px); }
-    .touch-game .ammo .rounds i { height: 18px; width: 5px; }
+    .touch-game .hud-bottom { inset: 0; }
+    .touch-game .health { position: absolute; top: calc(max(12px, env(safe-area-inset-top)) + 46px);
+      left: max(16px, env(safe-area-inset-left)); width: min(28vw, 150px); }
+    .touch-game .ammo { position: absolute; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 57px);
+      right: max(16px, env(safe-area-inset-right)); }
     .touch-game .ammo-infinity { display: block; color: var(--accent); font-size: 24px; line-height: 1; }
     .touch-game .feed { top: calc(max(12px, env(safe-area-inset-top)) + 64px); right: max(12px, env(safe-area-inset-right)); max-width: min(80vw, 340px); }
     .touch-game .feed .item { font-size: 11px; }

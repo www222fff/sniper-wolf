@@ -42,12 +42,12 @@ export class HUD {
     this.controls = el('div', 'touch-controls', root, `
       <button data-action="pause" aria-label="暂停">Ⅱ</button>
       <button data-action="skip">跳过回放</button>
-      <div class="touch-left"><div class="stick" role="group" aria-label="移动摇杆"><i></i></div></div>
-      <div class="touch-right"><div class="touch-row">
-        <button data-action="breath" aria-pressed="false">屏息</button>
-      </div><div class="touch-row">
-        <button data-action="scope" aria-label="按住开镜，拖动瞄准" aria-pressed="false">开镜</button><button data-action="fire">开火</button>
-      </div></div>`);
+      <div class="touch-left">
+        <button data-action="fire">开火</button>
+        <div class="stick" role="group" aria-label="移动摇杆"><i></i></div>
+      </div>
+      <button data-action="scope" aria-label="按住开镜，拖动瞄准" aria-pressed="false">开镜</button>
+      <button data-action="breath" aria-pressed="false">屏息</button>`);
     this.pause = el('div', 'screen pause', root, '<div class="card"><h2>已暂停</h2><button class="start">继续</button><button class="start mute" aria-pressed="false">静音</button></div>');
     this.pause.style.display = 'none';
 
