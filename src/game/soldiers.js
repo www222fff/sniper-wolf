@@ -77,6 +77,7 @@ class SoldierAgent {
     this.attackT = 1;
     this.hitIn = 0;
     this.deathT = 0;
+    this.vel.set(0, 0, 0);
     this._prev.copy(o.position);
     this.updateZones();
   }
@@ -154,7 +155,7 @@ class SoldierAgent {
   }
 
   update(dt, ctx) {
-    if (!this.active) return;
+    if (!this.active || (this.state === 'dead' && this.anim.actionT > 4)) return;
     this.time += dt;
     this.stateT += dt;
     const o = this.object, a = this.anim;

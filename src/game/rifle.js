@@ -329,6 +329,11 @@ export function createRifle(renderer) {
   return {
     scene, camera, rifle, state, poses: { HIP, ADS },
     fire,
+    reset() {
+      Object.assign(state, { ads: 0, recoil: 0, recoilV: 0, bolt: -1, reload: -1, swayX: 0, swayY: 0, time: 0, ejected: false });
+      for (const c of casings) camera.remove(c.m);
+      casings.length = 0;
+    },
     cycleBolt() { state.bolt = 0; state.ejected = false; },
     reload() { state.reload = 0; },
     get busy() { return state.bolt >= 0 || state.reload >= 0; },

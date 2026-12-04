@@ -10,7 +10,10 @@ const ss = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return 
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const lerp = (a, b, t) => a + (b - a) * t;
 
-const CHEST = new V3(...BONE_POS.chest);
+const SIDES = ['R', 'L'];
+const FORWARD = new V3(0, 0, -1), UP = new V3(0, 1, 0), X = new V3(1, 0, 0);
+const BOOT_HEIGHT = 0.077; // ankle bind y minus the bottom of the sole
+const SUPPORT_GRIP = new Q().setFromAxisAngle(X, Math.PI / 2); // glove -Y follows stock -Z
 /** Rifle poses in chest-local space: grip position + direction of the muzzle (-z of the rifle) + roll. */
 const mk = (p, dir, roll = 0) => {
   const d = new V3(...dir).normalize();
@@ -20,11 +23,11 @@ const mk = (p, dir, roll = 0) => {
 };
 const POSE = {
   port: mk([0.13, -0.24, -0.2], [-0.55, 0.75, -0.38], 0.9),
-  aim: mk([0.1, 0.165, -0.33], [0, 0, -1]),
-  guard: mk([0.12, -0.15, -0.2], [-0.34, 0.26, -1], 0.3),
+  aim: mk([0.065, 0.165, -0.275], [0, 0, -1]),
+  guard: mk([0.085, -0.15, -0.15], [-0.34, 0.26, -1], 0.3),
 };
 
-const _v = new V3(), _w = new V3(), _q = new Q(), _q2 = new Q(), _m = new THREE.Matrix4();
+const _v = new V3(), _w = new V3(), _q = new Q(), _q2 = new Q();
 
 /** Rotates `bone` (world-space delta) so that the direction from it to `childWorld` points along `toDir`. */
 function aimBone(bone, childWorld, toDir) {
@@ -38,6 +41,25 @@ function aimBone(bone, childWorld, toDir) {
   bone.updateMatrixWorld(true);
 }
 
+function solveLimb(top, mid, end, targetWorld, poleWorld) {
+  const start = top.getWorldPosition(new V3());
+  const elbow = mid.getWorldPosition(new V3());
+  const wrist = end.getWorldPosition(new V3());
+  const a = bindLength(mid), b = bindLength(end);
+  const dir = targetWorld.clone().sub(start);
+  const d = clamp(dir.length(), Math.abs(a - b) + 0.001, a + b - 0.001);
+  if (dir.lengthSq() < 1e-8) return;
+  dir.normalize();
+  poleWorld.addScaledVector(dir, -poleWorld.dot(dir)).normalize();
+  const c = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+  const bend = dir.clone().multiplyScalar(c).addScaledVector(poleWorld, Math.sqrt(1 - c * c));
+  aimBone(top, elbow, bend);
+  aimBone(mid, end.getWorldPosition(wrist), dir.multiplyScalar(d).addScaledVector(bend, -a).normalize());
+}
+
+// Bone translations are bind offsets; these rigs have unit scale.
+const bindLength = (child) => child.position.length();
+
 export class SoldierAnimator {
   constructor(soldier, { ground = () => 0 } = {}) {
     this.s = soldier;
@@ -46,8 +68,9 @@ export class SoldierAnimator {
     this.mesh = soldier.mesh;
     this.rifle = soldier.rifle;
     this.ground = ground;
-    this.lenUpper = new V3(...BONE_POS.foreArmR).distanceTo(new V3(...BONE_POS.upperArmR));
-    this.lenFore = new V3(...BONE_POS.handR).distanceTo(new V3(...BONE_POS.foreArmR));
+    this.planted = { R: new V3(), L: new V3() };
+    this.contact = { R: false, L: false };
+    this.heading = new V3();
     this.revive();
     this.onFootPlant = null;
     this.onBodyFall = null;
@@ -64,11 +87,15 @@ export class SoldierAnimator {
     this.phase = Math.random() * Math.PI * 2;
     this.w = { aim: 0, kneel: 0, guard: 0, run: 0 };
     this.recoil = 0;
+    this._hy = 0;
+    this.contact.R = this.contact.L = false;
     this.landed = false;
     this.mesh.rotation.set(0, 0, 0);
     this.mesh.position.set(0, 0, 0);
     this.b.chest.add(this.rifle);
-    this._rifle = { p: POSE.port.p.clone(), q: POSE.port.q.clone() };
+    this.rifle.position.copy(POSE.port.p);
+    this.rifle.quaternion.copy(POSE.port.q);
+    this.update(1 / 120); // publish the fresh pose before the pooled agent updates its hit zones
   }
 
   play(name) {
@@ -115,8 +142,8 @@ export class SoldierAnimator {
     const v = this.speed;
     if (v > 0.05 && !dead) this.yaw += this.turnRate * dt;
     obj.rotation.y = this.yaw;
-    obj.updateMatrixWorld();
-    obj.position.addScaledVector(_v.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)), v * dt);
+    this.heading.copy(FORWARD).applyQuaternion(obj.quaternion);
+    obj.position.addScaledVector(this.heading, v * dt);
     obj.position.y = this.ground(obj.position.x, obj.position.z);
 
     w.aim = damp(w.aim, this.stance === 'aim' || kneeling ? 1 : 0, 5, dt);
@@ -129,7 +156,6 @@ export class SoldierAnimator {
 
     // gait: one cycle = two steps; stride grows with speed
     const stride = clamp(0.9 + 0.42 * v, 1.2, 3.4);
-    const prevPhase = this.phase;
     this.phase += (v / stride) * Math.PI * 2 * dt;
     const amp = ss(0.05, 1.2, v);
     const ph = this.phase, run = w.run;
@@ -142,12 +168,8 @@ export class SoldierAnimator {
       let th = amp * (lerp(0.32, 0.62, run) * Math.sin(p) + run * 0.12) + lean * 0.4;
       let kn = -amp * (lerp(0.12, 0.25, run) + lerp(0.55, 1.3, run) * Math.pow(swing, 1.4)) - 0.04;
       let ft = -(th + kn) * 0.55 - amp * 0.25 * Math.max(0, -Math.sin(p)) * (1 - swing);
-      legs[s] = { th, kn, ft, x: 0 };
-      // foot plant: heel strike when the swing leg is at its front-most point
-      const pp = prevPhase + off;
-      if (!dead && v > 0.4 && Math.sin(pp) < 1 && Math.floor((pp - Math.PI / 2) / (Math.PI * 2)) !== Math.floor((p - Math.PI / 2) / (Math.PI * 2)) && this.onFootPlant) {
-        this.onFootPlant(s, b['foot' + s].getWorldPosition(new V3()), this.yaw, v);
-      }
+      const step = ((p - Math.PI / 2) / (2 * Math.PI) % 1 + 1) % 1;
+      legs[s] = { th, kn, ft, x: 0, step };
     }
     // kneeling aim: right knee down, left foot forward
     const kn = w.kneel;
@@ -184,26 +206,28 @@ export class SoldierAnimator {
     b.neck.rotation.set(lean * 0.5, this._hy * 0.4, 0);
     b.head.rotation.set(lean * 0.4 + w.aim * 0.18, this._hy * 0.6 - w.aim * 0.1, w.aim * 0.12);
     // --- death: knees go, then the whole body topples about the feet
-    let fall = 0;
-    if (dead) fall = this.deathPose(dt);
+    if (dead) this.deathPose();
+    else {
+      obj.updateMatrixWorld(true);
+      for (const s of SIDES) this.fitBoot(s, legs[s].step, v, kn, lunge);
+    }
 
     // --- rifle pose + arm IK
     if (!dead) {
-      const wP = Math.max(0, 1 - w.aim - w.guard);
-      const tp = _v.set(0, 0, 0).addScaledVector(POSE.port.p, wP).addScaledVector(POSE.aim.p, w.aim).addScaledVector(POSE.guard.p, w.guard);
-      const tq = POSE.port.q.clone().slerp(POSE.guard.q, w.guard / Math.max(1e-3, w.guard + wP)).slerp(POSE.aim.q, w.aim);
+      const tp = this.rifle.position.copy(POSE.port.p).lerp(POSE.guard.p, w.guard).lerp(POSE.aim.p, w.aim);
+      this.rifle.quaternion.copy(POSE.port.q).slerp(POSE.guard.q, w.guard).slerp(POSE.aim.q, w.aim);
       // run bob of the port-arms rifle
       tp.y += amp * 0.02 * Math.sin(2 * ph);
-      tp.z += this.recoil * 0.05 - thr * 0.16;
+      tp.z += this.recoil * 0.05 - thr * 0.095;
       tp.y += thr * 0.1;
-      this._rifle.p.copy(tp);
-      this._rifle.q.copy(tq).multiply(_q.setFromAxisAngle(_w.set(1, 0, 0), this.recoil * 0.18 + thr * 0.12));
-      this.rifle.position.copy(this._rifle.p);
-      this.rifle.quaternion.copy(this._rifle.q);
+      this.rifle.quaternion.multiply(_q.setFromAxisAngle(X, this.recoil * 0.18 + thr * 0.12));
     }
     obj.updateMatrixWorld(true);
     const gripR = this.rifle.localToWorld(new V3().copy(RIFLE_GRIP.R));
-    const gripL = this.rifle.localToWorld(new V3().copy(RIFLE_GRIP.L));
+    const support = RIFLE_GRIP.L.clone();
+    // The support glove slides along the fore-end as the stock comes up to the shoulder.
+    support.z += dead ? 0 : 0.12 * w.aim + 0.04 * w.guard + 0.065 * thr;
+    const gripL = this.rifle.localToWorld(support);
     if (dead) {
       // hands come off the rifle and the arms go limp
       const t = ss(0.05, 0.5, this.actionT);
@@ -217,27 +241,53 @@ export class SoldierAnimator {
       this.solveArm('R', gripR, 1);
       this.solveArm('L', gripL, -1);
     }
-    return fall;
   }
 
-  /** Two-bone IK: shoulder->elbow->wrist onto `target` (world), elbow hinted down and out. */
+  fitBoot(s, step, speed, kneel, lunge) {
+    const b = this.b, foot = b['foot' + s], plant = this.planted[s];
+    const pos = foot.getWorldPosition(new V3());
+    const moving = speed > 0.45 && kneel < 0.28 && lunge < 0.2;
+    const stance = moving && step < 0.45;
+    const strike = stance && !this.contact[s] && step < 0.18;
+    if (stance && !this.contact[s]) plant.copy(pos);
+    this.contact[s] = stance;
+    const strength = stance ? (1 - ss(0.26, 0.45, step)) * (1 - ss(0.05, 0.28, kneel)) : 0;
+    const goal = pos.clone().lerp(plant, strength);
+    // Sample the sole at heel and toe. On level ground, the foot points along the rig's -Z.
+    const f = this.heading, g = this.ground;
+    const heel = g(goal.x - f.x * 0.075, goal.z - f.z * 0.075);
+    const toe = g(goal.x + f.x * 0.19, goal.z + f.z * 0.19);
+    const y = lerp(heel, toe, 0.075 / 0.265) + BOOT_HEIGHT;
+    goal.y = lerp(Math.max(pos.y, y), y, strength);
+    if (goal.distanceToSquared(pos) > 1e-7) {
+      const pole = f.clone().addScaledVector(new V3().crossVectors(f, UP), s === 'R' ? 0.12 : -0.12);
+      solveLimb(b['thigh' + s], b['shin' + s], foot, goal, pole);
+    }
+    if (strength > 0) {
+      const world = this.obj.quaternion.clone().multiply(new Q().setFromAxisAngle(X, Math.atan2(toe - heel, 0.265)));
+      const local = foot.parent.getWorldQuaternion(new Q()).invert().multiply(world);
+      foot.quaternion.slerp(local, strength);
+    }
+    if (strike && this.onFootPlant) {
+      const contact = foot.getWorldPosition(new V3());
+      contact.y = g(contact.x, contact.z);
+      this.onFootPlant(s, contact, this.yaw, speed);
+    }
+  }
+
+  /** Two-bone IK with a rifle-relative rotation for both wrists. */
   solveArm(s, target, x) {
     const U = this.b['upperArm' + s], F = this.b['foreArm' + s], H = this.b['hand' + s];
-    const sh = U.getWorldPosition(new V3());
-    const a = this.lenUpper, c = this.lenFore;
-    const toT = new V3().subVectors(target, sh);
-    const d = clamp(toT.length(), 0.08, a + c - 1e-3);
-    toT.normalize();
-    // pole: down and outward in the soldier's frame
     const pole = new V3(0.55 * x, -1, 0.25).transformDirection(this.obj.matrixWorld);
-    pole.addScaledVector(toT, -pole.dot(toT)).normalize();
-    const cosA = clamp((a * a + d * d - c * c) / (2 * a * d), -1, 1);
-    const elbow = sh.clone().addScaledVector(toT, a * cosA).addScaledVector(pole, a * Math.sqrt(1 - cosA * cosA));
-    aimBone(U, F.getWorldPosition(new V3()), elbow.clone().sub(sh).normalize());
-    aimBone(F, H.getWorldPosition(new V3()), new V3().subVectors(target, elbow).normalize());
+    solveLimb(U, F, H, target, pole);
+    if (this.action !== 'dead') {
+      const grip = this.rifle.getWorldQuaternion(new Q());
+      if (s === 'L') grip.multiply(SUPPORT_GRIP);
+      H.quaternion.copy(F.getWorldQuaternion(new Q()).invert().multiply(grip));
+    }
   }
 
-  deathPose(dt) {
+  deathPose() {
     const b = this.b, t = this.actionT, s = this.deathSide, back = this.deathBack;
     // impact flinch, legs buckle, then a gravity-accelerated topple with a small bounce
     const hit = ss(0, 0.08, t) * (1 - ss(0.12, 0.5, t));

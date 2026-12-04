@@ -13,9 +13,15 @@ import { Ballistics } from './ballistics.js';
 import { Particles, Decals, createSnowfall } from './fx.js';
 import { GameAudio } from './audio.js';
 import { HUD } from './hud.js';
+import { bindTouch } from './touch.js';
 
 const params = new URLSearchParams(location.search);
 const MANUAL = params.has('manual');
+const coarse = matchMedia('(pointer: coarse)').matches;
+const touchDefault = params.has('touch') || coarse || !('requestPointerLock' in HTMLCanvasElement.prototype);
+let touchMode = touchDefault;
+const mobileQuality = params.has('mobile') || coarse;
+const PR_MAX = Math.min(devicePixelRatio, mobileQuality ? 1 : 1.5);
 const HIP_FOV = 62;
 const ZOOMS = [4, 8, 16];
 const YAW_LIMIT = 1.02, PITCH_MIN = -0.6, PITCH_MAX = 0.3;
@@ -27,7 +33,7 @@ const fovForZoom = (m) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.
 
 // ---------------------------------------------------------------- renderer
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(PR_MAX);
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -45,7 +51,7 @@ const setLoading = (t) => { if (loadingEl) loadingEl.querySelector('p').textCont
 const nextFrame = () => new Promise((r) => setTimeout(r, 16));
 
 setLoading('生成雪原与林线…'); await nextFrame();
-const world = createWorld(scene);
+const world = createWorld(scene, { shadowSize: mobileQuality ? 2048 : 4096 });
 const h0 = world.height(0, 0);
 const bunker = createBunker(h0, rng(3));
 scene.add(bunker.group);
@@ -59,7 +65,7 @@ setLoading('狼群与日军正在林中集结…'); await nextFrame();
 const wolves = new WolfPack(scene, world, {
   count: Number(params.get('wolves') || 8),
   resolution: Number(params.get('res') || 0.009),
-  shells: Number(params.get('shells') || 24),
+  shells: Number(params.get('shells') || (mobileQuality ? 12 : 24)),
 });
 const squad = new SoldierSquad(scene, world, { count: Number(params.get('soldiers') || 6) });
 const pack = new Horde(wolves, squad);
@@ -67,9 +73,10 @@ const pack = new Horde(wolves, squad);
 const particles = new Particles(scene);
 const decals = new Decals(scene, world.height);
 const bunkerBox = new THREE.Box3(new V3(-2.75, h0 - 0.5, -1.02), new V3(2.75, h0 + 2.4, 3.4));
-const snowfall = createSnowfall(scene, bunkerBox);
+const snowfall = createSnowfall(scene, bunkerBox, mobileQuality ? 4400 : 9000);
 const audio = new GameAudio();
-const hud = new HUD();
+const hud = new HUD({ dprCap: mobileQuality ? 1 : 2 });
+hud.setTouch(touchMode);
 
 // bullet seen in the kill cam
 const bulletMesh = new THREE.Mesh(
@@ -84,18 +91,21 @@ bulletMesh.visible = trail.visible = false;
 scene.add(bulletMesh, trail);
 
 // ---------------------------------------------------------------- post
-const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+const floatColor = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
+const rt = new THREE.WebGLRenderTarget(1, 1, {
+  type: floatColor ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: mobileQuality ? 0 : 4,
+});
 const composer = new EffectComposer(renderer, rt);
 const scenePass = new RenderPass(scene, camera);
 const riflePass = new RenderPass(rifle.scene, rifle.camera);
 riflePass.clear = false;
 riflePass.clearDepth = true;
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.4, 1.5);
 composer.addPass(scenePass);
 composer.addPass(riflePass);
-composer.addPass(bloom);
+if (!mobileQuality) composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.4, 1.5));
 composer.addPass(new OutputPass());
 
+let renderDirty = true;
 function resize() {
   const w = innerWidth, h = innerHeight, pr = renderer.getPixelRatio();
   camera.aspect = w / h; camera.updateProjectionMatrix();
@@ -106,6 +116,7 @@ function resize() {
   composer.setSize(w, h);
   particles.setScale(h * pr);
   snowfall.uniforms.uScale.value = h * pr;
+  renderDirty = true;
 }
 
 // ---------------------------------------------------------------- state
@@ -129,51 +140,133 @@ addEventListener('resize', resize);
 // ---------------------------------------------------------------- input
 const canvas = renderer.domElement;
 const locked = () => document.pointerLockElement === canvas;
+const canAct = () => G.mode === 'playing' && !G.paused;
+const touchInput = bindTouch(canvas, hud.controls, {
+  active: () => touchMode && canAct() && !kc.active,
+  enabled: (action) => touchMode && canAct() && (kc.active ? action === 'skip' : action !== 'skip'),
+  look(dx, dy) {
+    const s = 1.7 / Math.max(280, Math.min(innerWidth, innerHeight)) * (P.fov / HIP_FOV);
+    look(-dx * s, -dy * s);
+  },
+  fire, reload,
+  scope: () => setScoped(!P.scoped),
+  zoom: () => setZoom((P.zoomI + 1) % ZOOMS.length),
+  breath: (on) => { P.shift = on; syncTouch(); },
+  pause: () => setPaused(true),
+  skip: endKillcam,
+});
+function syncTouch() { if (touchMode) hud.touchState(P.scoped, ZOOMS[P.zoomI], P.shift); }
+function clearInput() {
+  touchInput.reset();
+  P.shift = false;
+  P.lookVX = P.lookVY = 0;
+  setScoped(false);
+}
+function setPaused(paused) {
+  G.paused = paused;
+  if (paused) clearInput();
+  audio.setPaused(paused);
+  hud.showPause(paused);
+}
 // Chrome rejects a re-lock for ~1 s after Esc; the next click simply tries again.
-const relock = () => { if (G.mode === 'playing' && !locked() && !MANUAL) canvas.requestPointerLock()?.catch?.(() => {}); };
+const relock = () => {
+  if (G.mode !== 'playing' || touchMode || MANUAL) return;
+  audio.resume();
+  if (locked()) { setPaused(false); return; }
+  try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* retry on next click */ }
+};
 canvas.addEventListener('click', () => {
+  if (touchMode) return;
   if (kc.active) { endKillcam(); return; }
   relock();
 });
-hud.pause.addEventListener('click', relock);
+hud.pause.addEventListener('click', (event) => {
+  if (G.mode !== 'playing') return;
+  if (touchMode) {
+    if (!event.target.closest('.start:not(.mute)')) return;
+    audio.resume();
+    setPaused(false);
+  }
+  else relock();
+});
+function toggleMute() { audio.setMuted(!audio.muted); hud.setMuted(audio.muted); }
+hud.pause.querySelector('.mute').onclick = (event) => { event.stopPropagation(); toggleMute(); };
+// If the browser interrupted audio without hiding the page, retry on the next trusted action.
+addEventListener('pointerdown', (event) => { if (event.isTrusted && canAct()) audio.resume(); }, true);
 document.addEventListener('pointerlockchange', () => {
-  if (G.mode !== 'playing' || MANUAL) return;
-  G.paused = !locked();
-  hud.showPause(G.paused);
-  if (G.paused) { P.scoped = false; P.shift = false; }
+  if (G.mode !== 'playing' || MANUAL || touchMode) return;
+  setPaused(!locked() || document.hidden);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && G.mode === 'playing') setPaused(true);
+});
+addEventListener('blur', () => {
+  clearInput();
+  if (touchMode && G.mode === 'playing') setPaused(true);
+});
+// Browser chrome may resize the viewport without a rotation; only reset on a change of orientation.
+let portrait = innerHeight > innerWidth;
+addEventListener('resize', () => {
+  const next = innerHeight > innerWidth;
+  if (touchMode && next !== portrait) clearInput();
+  portrait = next;
 });
 document.addEventListener('mousemove', (e) => {
-  if (!locked() || G.paused || kc.active) return;
+  if (touchMode || !locked() || G.paused || kc.active) return;
   const s = 0.0021 * (P.fov / HIP_FOV);
   look(-e.movementX * s, -e.movementY * s);
 });
 function look(dyaw, dpitch) {
+  const yaw = P.yaw, pitch = P.pitch;
   P.yaw = clamp(P.yaw + dyaw, -YAW_LIMIT, YAW_LIMIT);
   P.pitch = clamp(P.pitch + dpitch, PITCH_MIN, PITCH_MAX);
   P.lookVX += dyaw * 60; P.lookVY += dpitch * 60;
+  // Rightward drag turns the -Z camera toward +X. Keep the shot ray current between frames.
+  camera.rotation.y += P.yaw - yaw;
+  camera.rotation.x += P.pitch - pitch;
+  camera.updateMatrixWorld();
+}
+function setScoped(on) {
+  if (on && !P.scoped && !rifle.busy) audio.play('cloth', { gain: 0.6 });
+  P.scoped = on && !rifle.busy;
+  syncTouch();
+}
+function setZoom(index) {
+  if (index !== P.zoomI) audio.play('zoom', { gain: 0.5 });
+  P.zoomI = index;
+  syncTouch();
 }
 addEventListener('mousedown', (e) => {
-  if (!locked() || G.paused) return;
+  if (touchMode || !locked() || !canAct() || kc.active) return;
   if (e.button === 0) fire();
-  if (e.button === 2) { if (!P.scoped) audio.play('cloth', { gain: 0.6 }); P.scoped = true; }
+  if (e.button === 2) setScoped(true);
 });
-addEventListener('mouseup', (e) => { if (e.button === 2) P.scoped = false; });
-addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('mouseup', (e) => { if (!touchMode && e.button === 2) setScoped(false); });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('wheel', (e) => {
-  if (!P.scoped) return;
-  const z = clamp(P.zoomI + (e.deltaY > 0 ? -1 : 1), 0, ZOOMS.length - 1);
-  if (z !== P.zoomI) { P.zoomI = z; audio.play('zoom', { gain: 0.5 }); }
+  if (!touchMode && P.scoped && canAct() && !kc.active) setZoom(clamp(P.zoomI + (e.deltaY > 0 ? -1 : 1), 0, ZOOMS.length - 1));
 }, { passive: true });
 addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM' && !e.repeat) toggleMute();
+  if (touchMode || (!locked() && !MANUAL) || !canAct() || kc.active) return;
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') P.shift = true;
   if (e.code === 'KeyR') reload();
-  if (e.code === 'KeyM') audio.setMuted(!audio.muted);
 });
-addEventListener('keyup', (e) => { if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') P.shift = false; });
+addEventListener('keyup', (e) => { if (!touchMode && (e.code === 'ShiftLeft' || e.code === 'ShiftRight')) P.shift = false; });
 
 // ---------------------------------------------------------------- shooting
 const ballistics = new Ballistics({ height: world.height, pack, onHit, onGround });
 const _dir = new V3(), _tmp = new V3();
+const pending = [];
+let playTime = 0;
+const after = (delay, fn) => pending.push({ at: playTime + delay, fn });
+function advanceEvents(dt) {
+  playTime += dt;
+  for (let i = 0; i < pending.length && G.mode === 'playing';) {
+    if (pending[i].at > playTime) { i++; continue; }
+    pending.splice(i, 1)[0].fn();
+  }
+}
 
 function aimDir(out) { return camera.getWorldDirection(out); }
 
@@ -193,14 +286,14 @@ function fire() {
   P.shake = Math.max(P.shake, 0.25);
   particles.smoke(new V3(0, 1.45, -1.9).add(bunker.group.position).addScaledVector(dir, 0.3), dir);
   G.boltIn = P.mag > 0 ? 0.35 : -1;
-  if (P.mag === 0) hud.setHint('弹仓已空 · 按 R 装弹');
+  if (P.mag === 0) hud.setHint(touchMode ? '弹仓已空 · 点装弹' : '弹仓已空 · 按 R 装弹');
   const far = pred && pred.agent && pred.point.distanceTo(origin) > 70;
   if (far && VITAL.has(pred.zone) && (pred.zone === 'head' || Math.random() < 0.55 || params.has('killcam'))) startKillcam(b, pred);
 }
 
 function reload() {
-  if (G.mode !== 'playing' || rifle.busy || P.mag >= 5) return;
-  P.scoped = false;
+  if (!canAct() || kc.active || rifle.busy || P.mag >= 5) return;
+  setScoped(false);
   rifle.reload();
   audio.play('boltUp', { gain: 0.6 });
   G.boltIn = -1;
@@ -225,8 +318,8 @@ function onHit(b, hit) {
     const pts = 100 + (head ? 150 : hit.zone === 'chest' ? 50 : 0) + Math.round(dist * 0.6) + (wasMoving ? 60 : 0);
     P.score += pts;
     hud.feed(`${head ? '爆头击杀' : ZONE_NAME[hit.zone] + '击杀'} · ${soldier ? '日军' : '狼'} · ${dist.toFixed(0)} 米${wasMoving ? ' · 移动目标' : ''} <b>+${pts}</b>`, head ? 'head' : 'kill');
-    const chest = agent.zones[4].world;
-    setTimeout(() => decals.add('blood', chest, 1.1 + Math.random() * 0.4, { grow: 5 }), 500);
+    const chest = agent.zones[4].world.clone();
+    after(0.5, () => decals.add('blood', chest, 1.1 + Math.random() * 0.4, { grow: 5 }));
     for (const o of pack.alive) if (o.kind === 'wolf' && o.position.distanceTo(agent.position) < 22 && Math.random() < 0.5 && o.state !== 'attack') o.setState('flee');
   } else {
     P.score += 25;
@@ -246,6 +339,7 @@ function onGround(b) {
 
 // ---------------------------------------------------------------- kill cam
 function startKillcam(b, pred) {
+  if (touchMode) clearInput();
   kc.active = true; kc.phase = 'flight'; kc.t = 0; kc.bullet = b; kc.agent = pred.agent;
   kc.base = clamp(pred.time / 1.4, 0.012, 0.2);
   G.timeScale = kc.base;
@@ -375,18 +469,19 @@ const hooks = {
   },
   /** Enemy rifleman fires at the slit: odds fall with range, a wounded man shoots worse. */
   onShoot(agent, dist) {
+    if (G.mode !== 'playing') return;
     const pan = panOf(agent.position);
     const muzzle = agent.anim.muzzle(_tmp);
     particles.muzzleFlash(muzzle, _dir.subVectors(eye, muzzle).normalize());
     const p = clamp(0.3 - dist / 1000, 0.06, 0.28) * (agent.wounded ? 0.6 : 1) * (dist < 5 ? 2.5 : 1);
-    const hit = G.mode === 'playing' && Math.random() < p;
+    const hit = Math.random() < p;
     const wall = !hit && Math.random() < 0.55;
     audio.enemyShot(dist, pan, { near: hit || Math.random() < 0.6, wall });
     if (wall) {
       const s = new V3((Math.random() - 0.5) * 4.2, 0.9 + Math.random() * 1.2, -1.05).add(bunker.group.position);
-      setTimeout(() => particles.snowPuff(s, new V3(0, 0, 1), 10, 0.4), dist / 0.72);
+      after(dist / 720, () => particles.snowPuff(s, new V3(0, 0, 1), 10, 0.4));
     }
-    if (hit) setTimeout(() => { if (G.mode === 'playing') hurtPlayer(7 + Math.random() * 6, 0.5); }, dist / 0.72);
+    if (hit) after(dist / 720, () => hurtPlayer(7 + Math.random() * 6, 0.5));
   },
   onShout(agent, word) {
     audio.shout(word, agent.position.distanceTo(eye), panOf(agent.position));
@@ -403,12 +498,17 @@ function hurtPlayer(amount, shake) {
   if (P.health <= 0) gameOver();
 }
 function panOf(p) {
-  const fwd = camera.getWorldDirection(_dir).setY(0).normalize();
-  const to = _tmp.subVectors(p, eye).setY(0).normalize();
-  return fwd.x * to.z - fwd.z * to.x < 0 ? Math.min(1, Math.acos(clamp(fwd.dot(to), -1, 1))) : -Math.min(1, Math.acos(clamp(fwd.dot(to), -1, 1)));
+  // Column zero is screen-right: with a -Z view, a cue at +X pans right.
+  const rightWorld = new V3().setFromMatrixColumn(camera.matrixWorld, 0).setY(0).normalize();
+  return rightWorld.dot(new V3().subVectors(p, eye).setY(0).normalize());
 }
 pack.agents.forEach((ag) => {
-  ag.anim.onFootPlant = (leg, pos, yaw, speed) => { if (speed > 0.3) decals.footprint(pos, yaw); };
+  ag.anim.onFootPlant = (leg, pos, yaw, speed) => {
+    if (speed <= 0.3) return;
+    decals.footprint(pos, yaw);
+    const dist = pos.distanceTo(eye);
+    if (dist <= 42) audio.footstep(ag.kind === 'soldier', dist, panOf(pos), speed);
+  };
   ag.anim.onBodyFall = (p) => {
     p.y = world.height(p.x, p.z) + 0.05;
     particles.snowPuff(p, new V3(), 26, 0.35);
@@ -419,20 +519,33 @@ pack.agents.forEach((ag) => {
 // ---------------------------------------------------------------- flow
 const BEST_KEY = 'sniperwolf.best';
 const best = () => Number(localStorage.getItem(BEST_KEY) || 0);
-function startGame() {
+function startGame(pointerType) {
+  if (G.mode === 'title' && pointerType && !params.has('touch')) {
+    touchMode = pointerType === 'touch' || pointerType === 'pen' || !canvas.requestPointerLock;
+    hud.setTouch(touchMode);
+  }
+  clearInput();
   audio.init();
+  audio.stopCues();
+  audio.setThreat(0);
+  pending.length = 0;
+  playTime = 0;
   resetPlayer();
+  rifle.reset();
+  syncTouch();
   pack.reset(); ballistics.clear(); particles.clear(); decals.clear();
   endKillcam();
-  G.mode = 'playing'; G.paused = false; G.wave = 0; G.breakT = 2.5; G.timeScale = 1; G.boltIn = -1;
-  hud.hideTitle(); hud.hideGameOver(); hud.showPause(false); hud.playing(true);
-  hud.setHint('右键开镜 · 滚轮变倍 · Shift 屏息');
-  setTimeout(() => hud.setHint(''), 6000);
-  if (!MANUAL) canvas.requestPointerLock()?.catch?.(() => {});
+  G.mode = 'playing'; G.wave = 0; G.breakT = 2.5; G.timeScale = 1; G.boltIn = -1;
+  hud.hideTitle(); hud.hideGameOver(); setPaused(!touchMode && !MANUAL && !locked()); hud.playing(true);
+  hud.setHint(touchMode ? '拖屏瞄准 · 按住屏息' : '右键开镜 · 滚轮变倍 · Shift 屏息');
+  clearTimeout(G.hintTimer);
+  G.hintTimer = setTimeout(() => { if (P.mag > 0) hud.setHint(''); }, 6000);
+  relock();
 }
 function gameOver() {
   G.mode = 'over';
-  P.scoped = false;
+  pending.length = 0;
+  clearInput();
   endKillcam();
   G.timeScale = 0.35;
   const prev = best(), newBest = P.score > prev;
@@ -467,15 +580,18 @@ function measureRange(origin, dir) {
 // ---------------------------------------------------------------- frame
 const clock = new THREE.Clock();
 const shadowFocus = new V3(0, 0, -110);
-let titleT = 0;
+let titleT = 0, shadowAt = 0, shadowMode = '';
 
 function tick(rdt) {
   rdt = Math.min(rdt, 0.05);
+  if (G.paused && !renderDirty) return;
+  if (G.paused) rdt = 0;
+  renderDirty = false;
   const playing = G.mode === 'playing' && !G.paused;
   const dt = playing || G.mode === 'over' ? rdt * G.timeScale : 0;
   G.time += rdt;
 
-  if (kc.active) updateKillcam(rdt);
+  if (kc.active && !G.paused) updateKillcam(rdt);
   if (G.mode === 'title') {
     titleT += rdt;
     P.yaw = Math.sin(titleT * 0.08) * 0.35;
@@ -519,7 +635,10 @@ function tick(rdt) {
 
   // simulation
   if (dt > 0) {
-    if (G.mode === 'playing') updateWaves(dt);
+    if (G.mode === 'playing') {
+      advanceEvents(dt);
+      if (G.mode === 'playing') updateWaves(dt);
+    }
     pack.update(dt, eye, hooks);
     ballistics.step(dt);
     particles.update(dt, world.height);
@@ -531,19 +650,25 @@ function tick(rdt) {
   const fwd = aimDir(_dir);
   if ((P.rangeT -= rdt) <= 0 && scoped) { P.rangeT = 0.12; P.range = measureRange(eye, fwd); }
   const activeCam = kc.active ? kc.cam : camera;
-  let shadowMoved;
-  if (kc.active) {
-    shadowFocus.copy(kc.phase === 'flight' ? kc.bullet.pos : kc.center);
-    shadowMoved = world.focusShadow(shadowFocus.set(Math.round(shadowFocus.x), 0, Math.round(shadowFocus.z)), 30);
-  } else if (scoped && P.range > 0) {
-    const half = clamp(P.range * Math.tan(THREE.MathUtils.degToRad(P.fov) / 2) * 1.8, 14, 70);
-    shadowFocus.copy(eye).addScaledVector(fwd, P.range);
-    shadowMoved = world.focusShadow(shadowFocus.set(Math.round(shadowFocus.x / 2) * 2, 0, Math.round(shadowFocus.z / 2) * 2), Math.round(half / 4) * 4);
-  } else {
-    shadowMoved = world.focusShadow(shadowFocus.set(0, 0, -110), 150);
+  const view = kc.active ? `replay-${kc.phase}` : scoped ? 'scope' : 'hip';
+  const refresh = !mobileQuality || shadowMode !== view || G.time >= shadowAt;
+  renderer.shadowMap.needsUpdate = false;
+  if (refresh) {
+    let shadowMoved;
+    if (kc.active) {
+      shadowFocus.copy(kc.phase === 'flight' ? kc.bullet.pos : kc.center);
+      shadowMoved = world.focusShadow(shadowFocus.set(Math.round(shadowFocus.x), 0, Math.round(shadowFocus.z)), 30);
+    } else if (scoped && P.range > 0) {
+      const half = clamp(P.range * Math.tan(THREE.MathUtils.degToRad(P.fov) / 2) * 1.8, 14, 70);
+      shadowFocus.copy(eye).addScaledVector(fwd, P.range);
+      shadowMoved = world.focusShadow(shadowFocus.set(Math.round(shadowFocus.x / 2) * 2, 0, Math.round(shadowFocus.z / 2) * 2), Math.round(half / 4) * 4);
+    } else {
+      shadowMoved = world.focusShadow(shadowFocus.set(0, 0, -110), 150);
+    }
+    renderer.shadowMap.needsUpdate = mobileQuality || shadowMoved || scoped || kc.active || (G.frameN = (G.frameN || 0) + 1) % 2 === 0;
+    shadowMode = view;
+    shadowAt = G.time + (view === 'hip' ? 0.10 : 0.055);
   }
-  // At hip zoom wolf shadows are a few pixels, so the 2600-tree shadow pass can run at half rate.
-  renderer.shadowMap.needsUpdate = shadowMoved || scoped || kc.active || (G.frameN = (G.frameN || 0) + 1) % 2 === 0;
   const su = snowfall.uniforms;
   su.uTime.value = G.time;
   if (scoped && !kc.active) {
@@ -587,10 +712,9 @@ function tick(rdt) {
 }
 
 // Adaptive resolution: drop render scale when the frame rate sags, recover when there is headroom.
-const PR_MAX = Math.min(devicePixelRatio, 1.5);
 const perf = { acc: 0, n: 0, cool: 3 };
 function adaptResolution(rawDt) {
-  if (document.hidden || rawDt > 0.25 || params.has("fixedres")) return;
+  if (document.hidden || G.paused || rawDt > 0.25 || params.has("fixedres")) return;
   perf.acc += rawDt; perf.n++;
   if (perf.acc < 1.5) return;
   const fps = perf.n / perf.acc;
@@ -598,8 +722,8 @@ function adaptResolution(rawDt) {
   if ((perf.cool -= 1) > 0) return;
   const pr = renderer.getPixelRatio();
   let next = pr;
-  if (fps < 54) next = Math.max(0.6, pr - 0.15);
-  else if (fps > 80 && pr < PR_MAX) next = Math.min(PR_MAX, pr + 0.1);
+  if (fps < (mobileQuality ? 43 : 54)) next = Math.max(0.55, pr - 0.12);
+  else if (fps > (mobileQuality ? 55 : 58) && pr < PR_MAX) next = Math.min(PR_MAX, pr + 0.08);
   if (next !== pr) { renderer.setPixelRatio(next); resize(); perf.cool = 2; }
 }
 
@@ -615,10 +739,10 @@ if (params.has('capture') && loadingEl) loadingEl.remove();
 
 // ---------------------------------------------------------------- test hooks
 window.__game = {
-  P, G, pack, camera, renderer, kc, world, ballistics, rifle, scene,
+  P, G, pack, camera, renderer, kc, world, ballistics, rifle, scene, audio,
   start() { startGame(); },
   aim(yaw, pitch) { P.yaw = clamp(yaw, -YAW_LIMIT, YAW_LIMIT); P.pitch = clamp(pitch, PITCH_MIN, PITCH_MAX); },
-  scope(on, zoomI = P.zoomI) { P.scoped = on; P.zoomI = zoomI; },
+  scope(on, zoomI = P.zoomI) { P.scoped = on; P.zoomI = zoomI; syncTouch(); },
   fire() { fire(); },
   reload() { reload(); },
   holdBreath(on) { P.shift = on; },
@@ -651,7 +775,7 @@ window.__game = {
     ag.setState(state);
     return ag;
   },
-  stats() { const r = renderer.info.render; return { calls: r.calls, triangles: r.triangles, score: P.score, health: P.health, wave: G.wave }; },
+  stats() { const r = renderer.info.render; return { calls: r.calls, triangles: r.triangles, score: P.score, health: P.health, wave: G.wave, mobileQuality, pixelRatio: renderer.getPixelRatio() }; },
 };
 window.__ready = true;
 if (!MANUAL) frame();

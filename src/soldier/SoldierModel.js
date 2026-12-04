@@ -95,12 +95,12 @@ function buildBody() {
   // --- greatcoat: double-breasted wool coat to the knee, skirt follows the thighs
   add(ell([0, 1.24, 0.005], [0.175, 0.2, 0.125], 18), 'chest', COL.coat);
   add(ell([0, 1.06, 0.0], [0.16, 0.16, 0.118], 16), 'spine', COL.coat);
-  const skirt = cyl([0, 0.73, 0.005], 0.165, 0.225, 0.5, 20, true);
+  const skirt = cyl([0, 0.73, 0], 0.165, 0.225, 0.5, 24, true).scale(1, 1, 0.83).translate(0, 0, 0.005);
   add(skirt, 'hips', COL.coat, {
     blend: (v) => {
       const k = THREE.MathUtils.clamp((0.95 - v.y) / 0.45, 0, 1) * 0.8;
-      const side = Math.abs(v.x) < 0.03 ? null : v.x > 0 ? 'thighR' : 'thighL';
-      return side ? [['hips', 1 - k], [side, k]] : [['hips', 1]];
+      const right = THREE.MathUtils.smoothstep(v.x, -0.13, 0.13);
+      return [['hips', 1 - k], ['thighR', k * right], ['thighL', k * (1 - right)]];
     },
   });
   add(ell([0, 0.95, 0.005], [0.17, 0.08, 0.125], 16), 'hips', COL.coat);
@@ -122,8 +122,13 @@ function buildBody() {
   for (const [s, x] of [['R', 1], ['L', -1]]) {
     const S = BONE_POS['upperArm' + s], E = BONE_POS['foreArm' + s], H = BONE_POS['hand' + s];
     add(ell([S[0] * 0.93, S[1] - 0.01, S[2]], [0.075, 0.07, 0.075]), 'upperArm' + s, COL.coat);
-    add(limb(S, E, 0.062, 0.052), 'upperArm' + s, COL.coat);
-    add(limb(E, [H[0], H[1] + 0.05, H[2]], 0.05, 0.045), 'foreArm' + s, COL.coat);
+    // Let both sleeve pieces follow the elbow near their shared seam.
+    const sleeve = (v) => {
+      const fore = THREE.MathUtils.smoothstep(E[1] - v.y, -0.06, 0.06);
+      return [['upperArm' + s, 1 - fore], ['foreArm' + s, fore]];
+    };
+    add(limb(S, E, 0.062, 0.052), 'upperArm' + s, COL.coat, { blend: sleeve });
+    add(limb(E, [H[0], H[1] + 0.05, H[2]], 0.05, 0.045), 'foreArm' + s, COL.coat, { blend: sleeve });
     add(cyl([H[0], H[1] + 0.07, H[2]], 0.05, 0.052, 0.045, 12), 'foreArm' + s, COL.coatDark);
     add(ell([H[0], H[1] - 0.005, H[2]], [0.036, 0.055, 0.045]), 'hand' + s, COL.glove);
     add(limb([H[0] - 0.02 * x, H[1] + 0.01, H[2] - 0.03], [H[0] - 0.03 * x, H[1] - 0.03, H[2] - 0.05], 0.014), 'hand' + s, COL.glove);
@@ -177,9 +182,7 @@ function buildRifle() {
   add(box([0, 0.0, -0.84], [0.016, 0.03, 0.06]), metal);
   add(box([0, 0.005, -1.07], [0.004, 0.024, 0.4]), steel, 0.08);
   add(box([0, 0.005, -1.275], [0.004, 0.012, 0.03], [0.6, 0, 0]), steel, 0.08);
-  const g = mergeGeometries(P);
-  g.computeVertexNormals();
-  return g;
+  return mergeGeometries(P);
 }
 
 let BODY = null, RIFLE = null;
@@ -190,7 +193,8 @@ const rifleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness:
 export const RIFLE_GRIP = { R: new V3(0, -0.02, 0.03), L: new V3(0, -0.012, -0.27), muzzle: new V3(0, 0.024, -0.86), butt: new V3(0, -0.06, 0.33) };
 
 export function createSoldier() {
-  if (!BODY) { BODY = buildBody(); BODY.computeVertexNormals(); RIFLE = buildRifle(); }
+  // Primitives already carry smooth normals on wool/skin and hard edges on boxes.
+  if (!BODY) { BODY = buildBody(); RIFLE = buildRifle(); }
   const object = new THREE.Group();
   const mesh = new THREE.SkinnedMesh(BODY, bodyMat);
   mesh.castShadow = true;

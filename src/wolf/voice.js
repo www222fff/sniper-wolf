@@ -22,7 +22,9 @@ export class WolfVoice {
 
   ensure() {
     if (this.buffers) return this.ctx;
-    const ctx = this.ctx || new AudioContext();
+    const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!this.ctx && !Context) return null;
+    const ctx = this.ctx || new Context();
     this.ctx = ctx;
     const dest = this.destination || ctx.destination;
     this.out = ctx.createGain();
@@ -70,7 +72,8 @@ export class WolfVoice {
   /** Plays a call; `gain`, `pan` (-1..1), `rate` and `when` (seconds from now) are optional. */
   play(name, { gain = 1, pan = 0, rate = 1, when = 0 } = {}) {
     const ctx = this.ensure();
-    if (ctx.state === 'suspended') ctx.resume();
+    if (!ctx) return null;
+    if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
     const src = ctx.createBufferSource();
     src.buffer = this.buffers[name];
     src.playbackRate.value = rate;

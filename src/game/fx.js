@@ -212,8 +212,8 @@ export class Decals {
 }
 
 /** Falling snow in a box that follows the view; excluded from the bunker interior. */
-export function createSnowfall(scene, bunkerBox) {
-  const n = 9000, pos = new Float32Array(n * 3), seed = new Float32Array(n);
+export function createSnowfall(scene, bunkerBox, n = 9000) {
+  const pos = new Float32Array(n * 3), seed = new Float32Array(n);
   for (let i = 0; i < n; i++) { pos[i * 3] = Math.random(); pos[i * 3 + 1] = Math.random(); pos[i * 3 + 2] = Math.random(); seed[i] = Math.random(); }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));

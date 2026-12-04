@@ -1,4 +1,4 @@
-// Synthesised game audio: no sample files. Every sound is rendered into a buffer at start-up.
+// Procedural effects and ambience, with recorded voice samples for the infantry.
 import { WolfVoice } from '../wolf/voice.js';
 
 const SPEED_OF_SOUND = 343;
@@ -17,19 +17,41 @@ const noise = () => Math.random() * 2 - 1;
 const ss01 = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 
 export class GameAudio {
-  constructor() { this.ctx = null; this.muted = false; this.heartT = 0; }
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+    this.paused = false;
+    this.heartT = 0;
+    this.sources = new Map();
+  }
 
   init() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
-    const ctx = (this.ctx = new AudioContext());
+    if (this.ctx) { this.resume(); return; }
+    const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!Context) return;
+    let ctx;
+    try { ctx = this.ctx = new Context(); } catch { return; }
+    // Unlock in the click/tap handler; build buffers after the first gameplay paint.
+    this.resume();
+    ctx.addEventListener('statechange', () => { if (ctx.state !== 'running') this.stopCues(); });
     this.master = ctx.createGain();
-    this.master.gain.value = 0.9;
+    this.master.gain.value = this.muted || this.paused ? 0 : 0.9;
     this.slow = ctx.createBiquadFilter();
     this.slow.type = 'lowpass';
     this.slow.frequency.value = 20000;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -10; comp.ratio.value = 4; comp.attack.value = 0.002; comp.release.value = 0.25;
     this.master.connect(this.slow).connect(comp).connect(ctx.destination);
+    this.ready = new Promise((resolve) => setTimeout(resolve, 32)).then(() => this.buildBank(ctx));
+  }
+
+  resume() {
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed' && !document.hidden) {
+      this.ctx.resume().catch(() => { /* retry on the next player gesture */ });
+    }
+  }
+
+  buildBank(ctx) {
 
     // valley reverb
     this.reverb = ctx.createConvolver();
@@ -139,6 +161,16 @@ export class GameAudio {
         let lp = 0, hp = 0;
         for (let i = 0; i < n; i++) { const t = i / sr; const x = noise(); lp += (x - lp) * 0.25; hp = lp - hp * 0.6; d[i] = hp * Math.exp(-t / 0.06); }
       }),
+      step: renderBuffer(ctx, 0.22, (d, sr, n) => {
+        let body = 0, soft = 0;
+        for (let i = 0; i < n; i++) {
+          const t = i / sr, z = noise();
+          body += (z - body) * 0.045;
+          soft += (z - soft) * 0.34;
+          const compression = Math.min(1, t / 0.018) * Math.exp(-t / 0.047);
+          d[i] = (body * 1.8 + (soft - body) * (0.25 + 0.15 * Math.sin(440 * t))) * compression;
+        }
+      }),
       whoosh: renderBuffer(ctx, 1.6, (d, sr, n) => {
         let lp = 0, bp = 0;
         for (let i = 0; i < n; i++) {
@@ -162,13 +194,14 @@ export class GameAudio {
         for (let i = 0; i < n; i++) { const t = i / sr; lp += (noise() - lp) * 0.05; d[i] = lp * Math.exp(-t / 0.15) * (1 + Math.sin(t * 2 * Math.PI * 30)); }
       }),
       farShot: renderBuffer(ctx, 1.6, (d, sr, n) => {
-        // enemy rifle a couple of hundred metres off: the crack is gone, a dull thump and a long valley tail remain
+        // A short midrange report against the player's much fuller indoor boom.
         let a1 = 0, a2 = 0, t1 = 0, t2 = 0;
         for (let i = 0; i < n; i++) {
           const t = i / sr, x = noise();
           a1 += (x - a1) * 0.09; a2 += (a1 - a2) * 0.09;
           t1 += (x - t1) * 0.02; t2 += (t1 - t2) * 0.04;
-          d[i] = a2 * Math.min(1, t / 0.0015) * Math.exp(-t / 0.03) * 1.4 + t2 * Math.min(1, t / 0.03) * Math.exp(-t / 0.45) * 3;
+          d[i] = (a1 - a2) * Math.exp(-t / 0.013) * 0.7 +
+            a2 * Math.min(1, t / 0.0015) * Math.exp(-t / 0.035) * 1.4 + t2 * Math.min(1, t / 0.03) * Math.exp(-t / 0.34) * 1.8;
         }
       }),
       snap: renderBuffer(ctx, 0.12, (d, sr, n) => {
@@ -211,7 +244,10 @@ export class GameAudio {
     for (const w of ['totsugeki', 'ute', 'banzai', 'susume']) {
       this.shouts[w] = [];
       for (const v of ['eddy', 'reed', 'rocko']) {
-        fetch(`${import.meta.env.BASE_URL}sfx/${w}_${v}.mp3`).then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)).then((buf) => this.shouts[w].push(buf)).catch(() => {});
+        fetch(`${import.meta.env.BASE_URL}sfx/${w}_${v}.mp3`).then((r) => {
+          if (!r.ok) throw new Error(`Voice sample: ${r.status}`);
+          return r.arrayBuffer();
+        }).then((b) => ctx.decodeAudioData(b)).then((buf) => this.shouts[w].push(buf)).catch(() => {});
       }
     }
 
@@ -228,7 +264,7 @@ export class GameAudio {
     }, 2);
     wind.loop = true;
     this.windGain = ctx.createGain();
-    this.windGain.gain.value = 0.12;
+    this.windGain.gain.value = 0.095;
     wind.connect(this.windGain).connect(this.master);
     wind.start();
 
@@ -285,18 +321,60 @@ export class GameAudio {
     });
   }
 
-  play(name, { gain = 1, when = 0, rate = 1, pan = 0, reverb = 0 } = {}) {
-    if (!this.ctx || this.muted || !this.buf[name]) return;
+  canPlay(bus) {
+    if (this.ctx?.state !== 'running' || this.muted || this.paused) return false;
+    const limit = { step: 4, call: 3, enemy: 10 }[bus];
+    if (!limit) return true;
+    let count = 0;
+    for (const b of this.sources.values()) if (b === bus && ++count >= limit) return false;
+    return true;
+  }
+
+  track(src, bus) {
+    if (!src) return;
+    this.sources.set(src, bus);
+    src.addEventListener('ended', () => this.sources.delete(src), { once: true });
+  }
+
+  stopCues() {
+    for (const src of this.sources.keys()) src.stop();
+    this.sources.clear();
+    this.heartT = 0.15;
+  }
+
+  updateMaster() {
+    if (!this.master) return;
+    this.master.gain.setTargetAtTime(this.muted || this.paused ? 0 : 0.9, this.ctx.currentTime, 0.018);
+  }
+
+  setPaused(on) {
+    if (this.paused === on) return;
+    this.paused = on;
+    if (on) this.stopCues();
+    this.updateMaster();
+  }
+
+  play(name, options) { this.playBuffer(this.buf?.[name], options); }
+
+  playBuffer(buffer, { gain = 1, when = 0, rate = 1, pan = 0, reverb = 0, lowpass = 0, bus = 'player' } = {}) {
+    if (!buffer || !this.canPlay(bus)) return;
     const ctx = this.ctx, src = ctx.createBufferSource();
-    src.buffer = this.buf[name];
+    src.buffer = buffer;
     src.playbackRate.value = rate;
     const g = ctx.createGain();
     g.gain.value = gain;
     const p = ctx.createStereoPanner();
     p.pan.value = Math.max(-1, Math.min(1, pan));
-    src.connect(g).connect(p).connect(this.master);
+    if (lowpass) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = lowpass;
+      src.connect(filter).connect(g);
+    } else src.connect(g);
+    g.connect(p).connect(this.master);
     if (reverb > 0) { const s = ctx.createGain(); s.gain.value = reverb; p.connect(s).connect(this.reverbSend); }
     src.start(ctx.currentTime + Math.max(0, when));
+    this.track(src, bus);
   }
 
   gunshot() {
@@ -315,44 +393,43 @@ export class GameAudio {
 
   /** Wolf call at world position relative to the listener (camera). */
   wolf(name, distance, pan, rate = 1) {
-    if (!this.ctx || this.muted) return;
-    this.voice.play(name, { gain: Math.min(1.2, 30 / (20 + distance)), pan, rate, when: distance / SPEED_OF_SOUND * 0.25 });
+    if (!this.voice || !this.canPlay('call')) return;
+    this.track(this.voice.play(name, { gain: Math.min(0.94, 40 / (24 + distance)), pan, rate, when: distance / SPEED_OF_SOUND }), 'call');
+  }
+
+  footstep(soldier, distance, pan, speed) {
+    if (distance > 42) return;
+    const g = 1 / (1 + distance / 7) ** 2;
+    this.play('step', { gain: g * (soldier ? 0.36 : 0.23) * Math.min(1, 0.55 + speed * 0.12), pan, bus: 'step',
+      when: distance / SPEED_OF_SOUND, rate: (soldier ? 0.84 : 1.22) + Math.random() * 0.14,
+      lowpass: 4600 / (1 + distance / 12) });
   }
 
   /** Enemy rifle fired at the bunker; `near` adds the bullet's snap, `wall` its strike on the concrete. */
   enemyShot(distance, pan, { near = false, wall = false } = {}) {
     if (!this.ctx) return;
     const when = distance / SPEED_OF_SOUND, flight = distance / 720;
-    this.play('farShot', { gain: Math.min(1, 70 / (30 + distance)), when, pan: pan * 0.7, reverb: 0.9, rate: 0.95 + Math.random() * 0.1 });
-    this.play('roll', { gain: 0.2, when: when + 0.35, rate: 1.15 });
-    if (near) this.play('snap', { gain: 0.55, when: flight, pan: (Math.random() - 0.5) * 1.4 });
-    if (wall) this.play('chip', { gain: 0.6, when: flight, pan: pan * 0.4, rate: 0.85 + Math.random() * 0.3 });
+    if (near) this.play('snap', { gain: 0.42, when: flight, pan: pan * 0.55, bus: 'enemy' });
+    if (wall) this.play('chip', { gain: 0.52, when: flight, pan: pan * 0.4, rate: 0.85 + Math.random() * 0.3, bus: 'enemy' });
+    this.play('farShot', { gain: Math.min(0.8, 63 / (30 + distance)), when, pan, reverb: 0.7, rate: 0.95 + Math.random() * 0.1,
+      lowpass: 9200 / (1 + distance / 30), bus: 'enemy' });
+    if (distance < 150) this.play('roll', { gain: 0.09, when: when + 0.36, rate: 1.15, bus: 'enemy' });
   }
 
   bugle(distance, pan) {
-    this.play('bugle', { gain: Math.min(0.5, 40 / (20 + distance)), when: distance / SPEED_OF_SOUND * 0.3, pan: pan * 0.7, reverb: 1.2 });
+    this.play('bugle', { gain: Math.min(0.38, 35 / (20 + distance)), when: distance / SPEED_OF_SOUND, pan: pan * 0.7, reverb: 0.75, bus: 'call' });
   }
 
   shout(word, distance, pan) {
     const list = this.shouts?.[word];
-    if (!this.ctx || this.muted || !list?.length) return;
-    const ctx = this.ctx, src = ctx.createBufferSource();
-    src.buffer = list[Math.floor(Math.random() * list.length)];
-    src.playbackRate.value = 0.92 + Math.random() * 0.16;
-    const g = ctx.createGain();
-    g.gain.value = Math.min(1.1, 35 / (15 + distance));
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 6000 / (1 + distance / 60);
-    const p = ctx.createStereoPanner();
-    p.pan.value = Math.max(-1, Math.min(1, pan * 0.8));
-    src.connect(lp).connect(g).connect(p).connect(this.master);
-    const s = ctx.createGain(); s.gain.value = 0.6; p.connect(s).connect(this.reverbSend);
-    src.start(ctx.currentTime + distance / SPEED_OF_SOUND);
+    if (!list?.length) return;
+    this.playBuffer(list[Math.floor(Math.random() * list.length)], { rate: 0.92 + Math.random() * 0.16,
+      gain: Math.min(0.82, 30 / (15 + distance)), lowpass: 6000 / (1 + distance / 60),
+      pan, reverb: 0.45, when: distance / SPEED_OF_SOUND, bus: 'call' });
   }
 
   slowmo(on) {
-    if (!this.ctx) return;
+    if (!this.slow) return;
     const f = this.slow.frequency, t = this.ctx.currentTime;
     f.cancelScheduledValues(t);
     f.setTargetAtTime(on ? 700 : 20000, t, on ? 0.05 : 0.3);
@@ -360,10 +437,10 @@ export class GameAudio {
   }
 
   setThreat(level) {
-    if (!this.ctx) return;
+    if (!this.droneGain) return;
     level = Math.min(1, Math.max(0, level));
     const t = this.ctx.currentTime;
-    this.droneGain.gain.setTargetAtTime(0.11 * level * level, t, 1.2);
+    this.droneGain.gain.setTargetAtTime(0.075 * level * level, t, 1.2);
     this.droneFilter.frequency.setTargetAtTime(180 + 700 * level, t, 1.2);
   }
 
@@ -376,6 +453,8 @@ export class GameAudio {
 
   setMuted(m) {
     this.muted = m;
-    if (this.master) this.master.gain.value = m ? 0 : 0.9;
+    if (m) this.stopCues();
+    else this.resume();
+    this.updateMaster();
   }
 }

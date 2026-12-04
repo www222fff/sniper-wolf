@@ -258,7 +258,7 @@ class ObstacleGrid {
   }
 }
 
-export function createWorld(scene) {
+export function createWorld(scene, { shadowSize = 4096 } = {}) {
   const snow = snowMaterial();
   scene.add(terrainMesh(snow, -230, 230, -380, 70, 340));
   const far = terrainMesh(snow, -1300, 1300, -1300, 1300, 220, 0.35);
@@ -335,7 +335,7 @@ export function createWorld(scene) {
   const moon = new THREE.DirectionalLight(0xbccdff, 2.1);
   const moonDir = new THREE.Vector3(-0.42, 0.5, 0.76).normalize();
   moon.castShadow = true;
-  moon.shadow.mapSize.set(4096, 4096);
+  moon.shadow.mapSize.set(shadowSize, shadowSize);
   moon.shadow.bias = -0.0003;
   moon.shadow.normalBias = 0.03;
   const rim = new THREE.DirectionalLight(0x8fa8ff, 0.7);

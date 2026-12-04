@@ -92,6 +92,7 @@ class WolfAgent {
     this.rearing = false;
     a.rearPaws = null;
     this.deathT = 0;
+    this.vel.set(0, 0, 0);
     this._prev.copy(o.position);
     this.updateZones();
   }
@@ -166,7 +167,7 @@ class WolfAgent {
   }
 
   update(dt, ctx) {
-    if (!this.active) return;
+    if (!this.active || (this.state === 'dead' && this.anim.actionT > 6)) return;
     this.time += dt;
     this.stateT += dt;
     const o = this.wolf.object, a = this.anim;

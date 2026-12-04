@@ -170,7 +170,7 @@ scene.add(wolf.object);
 const anim = new WolfAnimator(wolf);
 const voice = new WolfVoice();
 anim.onAction = (name) => {
-  if (name === 'howl') setTimeout(() => voice.play('howl'), 350);
+  if (name === 'howl') voice.play('howl', { when: 0.35 });
   if (name === 'snarl') voice.play('growl');
 };
 

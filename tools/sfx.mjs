@@ -12,6 +12,7 @@ const b64 = await page.evaluate(async (name) => {
   const { GameAudio } = await import('/src/game/audio.js');
   const a = new GameAudio();
   a.init();
+  await a.ready;
   const buf = a.buf[name];
   const ch = buf.numberOfChannels, n = buf.length, sr = buf.sampleRate;
   const dv = new DataView(new ArrayBuffer(44 + n * ch * 2));

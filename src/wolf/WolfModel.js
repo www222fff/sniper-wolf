@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { surfaceNets } from './sdf.js';
 import { BONES, BONE_POS, LIP, lipY, EYE, buildBodyModel, buildNoseModel, coatAt, headPoint, HEAD_SCALE } from './anatomy.js';
 import { createFurMaterial, createFurUniforms } from './furMaterial.js';
@@ -327,12 +328,14 @@ export function createWolf({ resolution = 0.006, shells = 28 } = {}) {
   skin.castShadow = true;
 
   let shellMeshes = [];
-  let lodStep = 1;
+  let lod = 0;
+  let lodDirty = true;
   const setShellCount = (n) => {
     for (const s of shellMeshes) { object.remove(s); s.material.dispose(); }
     shellMeshes = [];
-    for (let i = 1; i <= n; i++) shellMeshes.push(makeLayer(i / n, i));
-    lodStep = 1;
+    // At 1.0 nearly every strand is discarded; reserve all passes for visible slices.
+    for (let i = 1; i <= n; i++) shellMeshes.push(makeLayer(0.94 * i / n, i));
+    lodDirty = true;
   };
   setShellCount(shells);
 
@@ -380,16 +383,16 @@ export function createWolf({ resolution = 0.006, shells = 28 } = {}) {
   const S = HEAD_SCALE;
   const toothGeo = new THREE.ConeGeometry(1, 1, 8);
   const smallParts = [];
+  const teeth = { head: [], jaw: [] };
   // ConeGeometry's apex is +y: lower teeth point up as built, upper teeth are flipped.
   const addTooth = (bone, x, z0, len, rad, lower) => {
     const z = hz(z0);
     const y = lipY(z);
-    const t = new THREE.Mesh(toothGeo, assets.toothMat);
-    smallParts.push(t);
-    t.scale.set(rad * S, len * S, rad * S * 0.85);
-    if (!lower) t.rotation.x = Math.PI;
     const root = lower ? y - 0.005 : y + 0.005;
-    attach(bone, t, [x, lower ? root + (len * S) / 2 : root - (len * S) / 2, z]);
+    const [bx, by, bz] = BONE_POS[bone];
+    teeth[bone].push(toothGeo.clone().scale(rad * S, len * S, rad * S * 0.85)
+      .rotateX(lower ? 0 : Math.PI)
+      .translate(x - bx, root + (lower ? 1 : -1) * len * S / 2 - by, z - bz));
   };
   const inset = (z0, dy, d) => Math.max(0.006, halfWidth(hz(z0), lipY(hz(z0)) + dy) - d);
   for (const s of [1, -1]) {
@@ -408,6 +411,11 @@ export function createWolf({ resolution = 0.006, shells = 28 } = {}) {
       addTooth('jaw', inset(z + 0.008, -0.008, 0.006) * s, z + 0.008, big ? 0.01 : 0.0065, big ? 0.004 : 0.0028, true);
     }
   }
+  for (const [bone, parts] of Object.entries(teeth)) {
+    const mouth = new THREE.Mesh(mergeGeometries(parts), assets.toothMat);
+    bones[bone].add(mouth);
+    smallParts.push(mouth);
+  }
   const tongue = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 16), assets.tongueMat);
   tongue.scale.set(0.021, 0.007, 0.068);
   attach('jaw', tongue, [0, lipY(hz(-0.84)) - 0.013, hz(-0.835)]);
@@ -418,21 +426,27 @@ export function createWolf({ resolution = 0.006, shells = 28 } = {}) {
   const state = { eyeshine: 1, tongueOut: 0, lod: true };
   const tongueBase = tongue.position.clone();
 
-  // Fur LOD: keep every k-th shell depending on how much of the screen the wolf covers.
-  // Shell heights stay evenly spread over 0..1, so the coat keeps its length.
+  // Schmitt thresholds avoid toggling tiers while breath sway moves around a boundary.
+  const cutoffs = [0.30, 0.14, 0.055, 0.022];
   function applyLod(camera) {
-    let step = 1;
+    let tier = 0;
     if (state.lod && camera.isPerspectiveCamera) {
       object.getWorldPosition(_p);
       const halfH = camera.position.distanceTo(_p) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / camera.zoom;
       const cover = 0.8 / (2 * halfH);
-      step = cover > 0.3 ? 1 : cover > 0.14 ? 2 : cover > 0.06 ? 3 : cover > 0.025 ? 5 : 12;
+      tier = lod;
+      while (tier < cutoffs.length && cover < cutoffs[tier] * 0.93) tier++;
+      while (tier > 0 && cover > cutoffs[tier - 1] * 1.07) tier--;
     }
-    if (step === lodStep) return;
-    lodStep = step;
+    if (tier === lod && !lodDirty) return;
+    lod = tier;
+    lodDirty = false;
     const n = shellMeshes.length;
-    shellMeshes.forEach((m, i) => { m.visible = (n - 1 - i) % step === 0; });
-    for (const m of smallParts) m.visible = step <= 2;
+    const count = [n, Math.ceil(n / 2), Math.ceil(n / 4), Math.min(n, 2), 0][tier];
+    for (const m of shellMeshes) m.visible = false;
+    // Spend the sparse tiers on slices within the dense part of the fur, not just tips.
+    for (let i = 0; i < count; i++) shellMeshes[Math.floor((i + 0.5) * n / count)].visible = true;
+    for (const m of smallParts) m.visible = tier <= 1;
   }
 
   function update(camera) {
@@ -441,8 +455,7 @@ export function createWolf({ resolution = 0.006, shells = 28 } = {}) {
       eye.getWorldPosition(_p);
       eye.getWorldQuaternion(_q);
       _f.set(0, 0, -1).applyQuaternion(_q);
-      const toCam = camera.position.clone().sub(_p).normalize();
-      const k = Math.pow(Math.max(0, _f.dot(toCam)), 5) * state.eyeshine;
+      const k = Math.pow(Math.max(0, _f.dot(_p.sub(camera.position).negate().normalize())), 5) * state.eyeshine;
       shine.material.color.copy(shineColor).multiplyScalar(k * 3.5);
       shine.visible = k > 0.002;
     }

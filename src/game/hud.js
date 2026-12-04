@@ -7,9 +7,12 @@ const el = (tag, cls, parent, html) => {
   (parent || document.body).appendChild(e);
   return e;
 };
+const MASK_PAD = 72;
 
 export class HUD {
-  constructor() {
+  constructor({ dprCap = 2 } = {}) {
+    this.dprCap = dprCap;
+    this.cache = {};
     const root = (this.root = el('div', 'hud'));
     this.mask = el('canvas', 'scope-mask', root);
     this.reticle = el('canvas', 'scope-reticle', root);
@@ -36,7 +39,13 @@ export class HUD {
 
     this.title = el('div', 'screen title', root);
     this.over = el('div', 'screen over', root);
-    this.pause = el('div', 'screen pause', root, '<div class="card"><h2>已暂停</h2><p>点击画面继续</p></div>');
+    this.controls = el('div', 'touch-controls', root, `
+      <button data-action="pause" aria-label="暂停">Ⅱ</button>
+      <button data-action="skip">跳过回放</button>
+      <div class="touch-left"><button data-action="scope" aria-pressed="false">开镜</button>
+      <button data-action="zoom" aria-label="切换倍率">8×</button><button data-action="breath" aria-pressed="false">屏息</button></div>
+      <div class="touch-right"><button data-action="reload">装弹</button><button data-action="fire">开火</button></div>`);
+    this.pause = el('div', 'screen pause', root, '<div class="card"><h2>已暂停</h2><button class="start">继续</button><button class="start mute" aria-pressed="false">静音</button></div>');
     this.pause.style.display = 'none';
 
     this.scopeVisible = false;
@@ -46,18 +55,19 @@ export class HUD {
   }
 
   resize() {
-    const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, 2);
+    const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, this.dprCap);
     this.w = w; this.h = h; this.dpr = dpr;
     this.R = Math.min(w, h) * 0.47;
-    // mask is drawn 2x the screen so it can slide for eye-box parallax
+    // Pad by the maximum parallax instead of allocating four viewport areas.
     const m = this.mask;
-    m.width = w * 2 * dpr; m.height = h * 2 * dpr;
-    m.style.width = w * 2 + 'px'; m.style.height = h * 2 + 'px';
+    const mw = w + MASK_PAD * 2, mh = h + MASK_PAD * 2;
+    m.width = mw * dpr; m.height = mh * dpr;
+    m.style.width = mw + 'px'; m.style.height = mh + 'px';
     const g = m.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#000';
-    g.fillRect(0, 0, w * 2, h * 2);
-    const cx = w, cy = h, R = this.R;
+    g.fillRect(0, 0, mw, mh);
+    const cx = mw / 2, cy = mh / 2, R = this.R;
     g.globalCompositeOperation = 'destination-out';
     const gr = g.createRadialGradient(cx, cy, R * 0.82, cx, cy, R);
     gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.9, 'rgba(0,0,0,0.75)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
@@ -119,20 +129,42 @@ export class HUD {
     }
     if (!visible) return;
     this.drawReticle(fovV);
-    this.zoomEl.textContent = zoom + '×';
-    this.mask.style.transform = `translate(${-this.w / 2 + parallaxX}px, ${-this.h / 2 + parallaxY}px)`;
+    if (this.changed('zoom', zoom)) this.zoomEl.textContent = zoom + '×';
+    const offset = (v) => -MASK_PAD + Math.max(-MASK_PAD, Math.min(MASK_PAD, v));
+    this.mask.style.transform = `translate(${offset(parallaxX)}px, ${offset(parallaxY)}px)`;
   }
 
-  setRange(m) { this.range.textContent = m > 0 ? `${m.toFixed(0)} m` : '--- m'; }
-  setBreath(v, holding) { this.breathBar.style.width = (v * 100).toFixed(1) + '%'; this.breathWrap.classList.toggle('holding', holding); }
+  changed(key, value) {
+    if (this.cache[key] === value) return false;
+    this.cache[key] = value;
+    return true;
+  }
+  setRange(m) {
+    const text = m > 0 ? `${m.toFixed(0)} m` : '--- m';
+    if (this.changed('range', text)) this.range.textContent = text;
+  }
+  setBreath(v, holding) {
+    const pct = (v * 100).toFixed(1);
+    if (this.changed('breath', pct)) this.breathBar.style.width = pct + '%';
+    this.breathWrap.classList.toggle('holding', holding);
+  }
   setAmmo(mag, chambered, busy) {
+    if (!this.changed('ammo', `${mag}:${chambered}:${busy}:${this.touch}`)) return;
     let s = '';
     for (let i = 0; i < 5; i++) s += `<i class="${i < mag ? 'full' : ''}"></i>`;
-    this.ammoEl.innerHTML = `<div class="rounds">${s}</div><span>${busy ? '上膛中…' : chambered ? '已上膛' : mag ? '拉栓' : '按 R 装弹'}</span>`;
+    this.ammoEl.innerHTML = `<div class="rounds">${s}</div><span>${busy ? '上膛中…' : chambered ? '已上膛' : mag ? '拉栓' : this.touch ? '点装弹' : '按 R 装弹'}</span>`;
   }
-  setHealth(h) { this.healthBar.style.width = Math.max(0, h) + '%'; this.healthWrap.classList.toggle('low', h < 35); }
-  setWave(n, wolves, soldiers) { this.waveEl.innerHTML = n ? `第 <b>${n}</b> 波 <span>· 狼 ${wolves} · 日军 ${soldiers}</span>` : '<span>敌人即将出现…</span>'; }
-  setScore(s, kills) { this.scoreEl.innerHTML = `<b>${s.toLocaleString()}</b><span>击杀 ${kills}</span>`; }
+  setHealth(h) {
+    if (!this.changed('health', h)) return;
+    this.healthBar.style.width = Math.max(0, h) + '%';
+    this.healthWrap.classList.toggle('low', h < 35);
+  }
+  setWave(n, wolves, soldiers) {
+    if (this.changed('wave', `${n}:${wolves}:${soldiers}`)) this.waveEl.innerHTML = n ? `第 <b>${n}</b> 波 <span>· 狼 ${wolves} · 日军 ${soldiers}</span>` : '<span>敌人即将出现…</span>';
+  }
+  setScore(s, kills) {
+    if (this.changed('score', `${s}:${kills}`)) this.scoreEl.innerHTML = `<b>${s.toLocaleString()}</b><span>击杀 ${kills}</span>`;
+  }
   setHint(t) { this.hint.textContent = t || ''; this.hint.style.opacity = t ? 1 : 0; }
 
   hitMarker(kill) {
@@ -167,6 +199,20 @@ export class HUD {
 
   letterbox(on) { this.root.classList.toggle('cinema', on); }
   playing(on) { this.root.classList.toggle('playing', on); }
+  setTouch(on) { this.touch = on; document.body.classList.toggle('touch-game', on); }
+  setMuted(on) {
+    const button = this.pause.querySelector('.mute');
+    button.textContent = on ? '取消静音' : '静音';
+    button.setAttribute('aria-pressed', on);
+  }
+  touchState(scoped, zoom, breath) {
+    const buttons = this.controls;
+    const scope = buttons.querySelector('[data-action="scope"]');
+    scope.setAttribute('aria-pressed', scoped);
+    scope.textContent = scoped ? '收镜' : '开镜';
+    buttons.querySelector('[data-action="breath"]').setAttribute('aria-pressed', breath);
+    buttons.querySelector('[data-action="zoom"]').textContent = `${zoom}×`;
+  }
 
   showTitle(best, onStart) {
     this.title.innerHTML = `
@@ -174,16 +220,23 @@ export class HUD {
         <div class="kicker">LONE BUNKER · SNOW NIGHT</div>
         <h1>孤堡<span>·</span>雪夜狙狼</h1>
         <p class="story">暴风雪切断了补给线。你守着林边最后一座碉堡，<br>饥饿的狼群和日军正从黑暗的林线里走出来。</p>
-        <div class="keys">
+        <div class="keys desktop-keys">
           <div><kbd>鼠标</kbd>瞄准</div><div><kbd>右键</kbd>开镜</div><div><kbd>左键</kbd>射击</div>
           <div><kbd>滚轮</kbd>倍率 4/8/16×</div><div><kbd>Shift</kbd>屏息稳枪</div><div><kbd>R</kbd>装弹</div>
+        </div>
+        <div class="keys touch-keys">
+          <div><kbd>拖屏</kbd>瞄准</div><div><kbd>开镜</kbd>切换瞄具</div><div><kbd>开火</kbd>射击</div>
+          <div><kbd>倍率</kbd>4/8/16×</div><div><kbd>长按</kbd>屏息</div><div><kbd>装弹</kbd>补充弹仓</div>
         </div>
         <p class="tip">子弹有下坠和飞行时间：远距离要抬高瞄准点，移动目标要提前量。镜内刻度为密位（mil），1 mil 在 100 米处约 10 厘米。</p>
         <button class="start">进入碉堡</button>
         ${best ? `<div class="best">最高分 ${best.toLocaleString()}</div>` : ''}
       </div>`;
     this.title.style.display = '';
-    this.title.querySelector('.start').onclick = (e) => { e.stopPropagation(); onStart(); };
+    const start = this.title.querySelector('.start');
+    let pointerType;
+    start.onpointerdown = (e) => { pointerType = e.pointerType; };
+    start.onclick = (e) => { e.stopPropagation(); onStart(e.detail ? pointerType : undefined); };
   }
   hideTitle() { this.title.style.display = 'none'; }
 
@@ -207,5 +260,8 @@ export class HUD {
     this.over.querySelector('.start').onclick = (e) => { e.stopPropagation(); onRestart(); };
   }
   hideGameOver() { this.over.style.display = 'none'; }
-  showPause(on) { this.pause.style.display = on ? '' : 'none'; }
+  showPause(on) {
+    this.pause.style.display = on ? '' : 'none';
+    this.root.classList.toggle('paused', on);
+  }
 }

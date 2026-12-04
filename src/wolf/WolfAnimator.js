@@ -167,9 +167,22 @@ export class WolfAnimator {
 
   revive() {
     this.action = null;
-    this.weights.death = 0;
-    this.speed = 0;
+    this.actionT = 0;
+    this.speed = this.targetSpeed = this.turnRate = 0;
+    this.yaw = this.obj.rotation.y;
+    this.phase = this.time = this.pant = this.reachDrop = 0;
+    this.rearPaws = this.lookTarget = null;
+    this.look.yaw = this.look.pitch = 0;
+    for (const k in this.weights) this.weights[k] = 0;
+    for (const s of this.tail) s.x = s.y = s.vx = s.vy = 0;
+    for (const ear of this.ears) { ear.x = ear.y = 0; ear.t = 1 + Math.random() * 3; }
+    for (const [bone, p] of this.bindLocal) { bone.position.copy(p); bone.quaternion.identity(); }
+    this.legs.forEach((leg, i) => {
+      leg.off = leg.prevLp = GAITS.walk.offs[i];
+      leg.swing = leg.liftPhase = 0;
+    });
     this.wolf.state.eyeshine = 1;
+    this.wolf.state.tongueOut = 0;
     this.placeFeet();
   }
 
@@ -294,7 +307,7 @@ export class WolfAnimator {
     const duty = wW * GAITS.walk.duty + wT * GAITS.trot.duty + wG * GAITS.gallop.duty;
     const lift = (wW * GAITS.walk.lift + wT * GAITS.trot.lift + wG * GAITS.gallop.lift) * (moving ? 1 : 0.6);
     this.phase += freq * dt;
-    const vel = fwd.clone().multiplyScalar(v);
+    const landing = new V3();
 
     this.legs.forEach((leg, i) => {
       // circular blend of phase offsets
@@ -334,7 +347,9 @@ export class WolfAnimator {
         }
       } else if (wrapped || freq === 0) {
         leg.stance = true;
-        leg.plant.copy(leg.foot);
+        // Evaluate the touchdown in this frame, including the last movement of the root.
+        const ahead = Math.min(v * duty / Math.max(freq, 1e-3) * 0.5, leg.front ? 0.24 : 0.2);
+        this.neutral(leg, leg.plant, narrow).addScaledVector(fwd, moving ? ahead : 0);
         leg.plant.y = this.ground(leg.plant.x, leg.plant.z) + PAW_HEIGHT;
         if (this.onFootPlant) this.onFootPlant(leg, leg.plant, this.yaw, v);
       }
@@ -347,7 +362,7 @@ export class WolfAnimator {
         const f = Math.max(freq, 1e-3);
         const stanceT = duty / f;
         const ahead = Math.min(v * stanceT * 0.5, leg.front ? 0.24 : 0.2);
-        const land = obj.worldToLocal(this.neutral(leg, neutralTmp, narrow).addScaledVector(vel, v > 1e-3 ? ahead / v : 0));
+        const land = obj.worldToLocal(this.neutral(leg, landing, narrow).addScaledVector(fwd, ahead));
         const e = s * s * (3 - 2 * s);
         // swing is planned in body space so the paw keeps pace with the body at any speed
         obj.localToWorld(leg.foot.lerpVectors(leg.lift, land, e));
