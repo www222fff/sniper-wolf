@@ -14,16 +14,18 @@ import { Particles, Decals, createSnowfall } from './fx.js';
 import { GameAudio } from './audio.js';
 import { HUD } from './hud.js';
 import { bindTouch } from './touch.js';
+import { WEAPONS, TASKS, loadProfile, saveProfile, weaponById, claimTasks } from './progression.js';
 
 const params = new URLSearchParams(location.search);
 const MANUAL = params.has('manual');
 const coarse = matchMedia('(pointer: coarse)').matches;
 const touchDefault = params.has('touch') || coarse || !('requestPointerLock' in HTMLCanvasElement.prototype);
 let touchMode = touchDefault;
-const mobileQuality = params.has('mobile') || coarse;
-const PR_MAX = Math.min(devicePixelRatio, mobileQuality ? 1 : 1.5);
+const lite = params.has('lite');
+const mobileQuality = lite || params.has('mobile') || coarse;
+const PR_MAX = Math.min(devicePixelRatio || 1, lite ? 0.75 : mobileQuality ? 1 : 1.5);
 const HIP_FOV = 62;
-const ZOOMS = [4, 8, 16];
+let ZOOMS = [4, 8, 16]; // replaced by equipped weapon
 const YAW_LIMIT = 1.02, PITCH_MIN = -0.6, PITCH_MAX = 0.3;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
@@ -32,7 +34,14 @@ const ZONE_NAME = { head: '头部', neck: '颈部', chest: '胸腔', body: '躯�
 const fovForZoom = (m) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(HIP_FOV / 2)) / m));
 
 // ---------------------------------------------------------------- renderer
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+} catch (e) {
+  window.__bootError?.('WebGL 初始化失败：' + (e?.message || e));
+  throw e;
+}
+renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); window.__bootError?.('图形上下文丢失，请点重试或低画质进入。'); });
 renderer.setPixelRatio(PR_MAX);
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
@@ -51,7 +60,7 @@ const setLoading = (t) => { if (loadingEl) loadingEl.querySelector('p').textCont
 const nextFrame = () => new Promise((r) => setTimeout(r, 16));
 
 setLoading('生成雪原与林线…'); await nextFrame();
-const world = createWorld(scene, { shadowSize: mobileQuality ? 2048 : 4096 });
+const world = createWorld(scene, { shadowSize: lite ? 512 : mobileQuality ? 1024 : 4096 });
 const h0 = world.height(0, 0);
 const bunker = createBunker(h0, rng(3));
 scene.add(bunker.group);
@@ -62,22 +71,81 @@ camera.position.copy(eye);
 setLoading('锻造步枪…'); await nextFrame();
 const rifle = createRifle(renderer);
 
-setLoading('狼群与日军正在林中集结…'); await nextFrame();
+const wolfCount = Number(params.get('wolves') || (lite ? 4 : mobileQuality ? 6 : 8));
 const wolves = new WolfPack(scene, world, {
-  count: Number(params.get('wolves') || 8),
-  resolution: Number(params.get('res') || 0.009),
-  shells: Number(params.get('shells') || (mobileQuality ? 12 : 24)),
+  defer: true,
+  resolution: Number(params.get('res') || (lite ? 0.02 : mobileQuality ? 0.014 : 0.009)),
+  shells: Number(params.get('shells') || (lite ? 4 : mobileQuality ? 8 : 24)),
 });
-const squad = new SoldierSquad(scene, world, { count: Number(params.get('soldiers') || 6) });
+for (let i = 0; i < wolfCount; i++) {
+  setLoading(`狼群正在林中集结… ${i + 1}/${wolfCount}`); await nextFrame();
+  wolves.addOne();
+}
+const soldierCount = Number(params.get('soldiers') || (lite ? 3 : mobileQuality ? 5 : 6));
+const squad = new SoldierSquad(scene, world, { defer: true });
+for (let i = 0; i < soldierCount; i++) {
+  setLoading(`日军正在林中集结… ${i + 1}/${soldierCount}`); await nextFrame();
+  squad.addOne();
+}
+setLoading('最后检查碉堡…'); await nextFrame();
 const pack = new Horde(wolves, squad);
 
 const particles = new Particles(scene);
 const decals = new Decals(scene, world.height);
 const bunkerBox = new THREE.Box3(new V3(-2.75, h0 - 0.5, -1.02), new V3(2.75, h0 + 2.4, 3.4));
-const snowfall = createSnowfall(scene, bunkerBox, mobileQuality ? 4400 : 9000);
+const snowfall = createSnowfall(scene, bunkerBox, lite ? 1500 : mobileQuality ? 3000 : 9000);
 const audio = new GameAudio();
 const hud = new HUD({ dprCap: mobileQuality ? 1 : 2 });
 hud.setTouch(touchMode);
+
+// ---------------------------------------------------------------- progression
+const profile = loadProfile();
+let weapon = weaponById(profile.equipped);
+function applyWeapon() {
+  weapon = weaponById(profile.equipped);
+  ZOOMS = weapon.zooms;
+  ballistics.setWeapon(weapon);
+  rifle.setBoltTime(weapon.boltTime);
+  P.zoomI = Math.min(1, ZOOMS.length - 1);
+  P.mag = Math.min(P.mag, weapon.mag);
+}
+function earnCoins(n, why) {
+  if (!n) return;
+  profile.coins += n;
+  saveProfile(profile);
+  if (why) hud.feed(`${why} <b>🪙+${n}</b>`, 'kill');
+}
+function checkTasks() {
+  for (const t of claimTasks(profile)) hud.feed(`任务完成：${t.name} <b>🪙+${t.reward}</b>`, 'head');
+}
+function openArmory(onClose) {
+  hud.showArmory(profile, WEAPONS, TASKS, {
+    onClose,
+    onBuy(id) {
+      const w = weaponById(id);
+      if (profile.owned.includes(id) || profile.coins < w.price) return;
+      profile.coins -= w.price;
+      profile.owned.push(id);
+      profile.equipped = id;
+      saveProfile(profile);
+      applyWeapon();
+      openArmory(onClose);
+    },
+    onEquip(id) {
+      profile.equipped = id;
+      saveProfile(profile);
+      applyWeapon();
+      openArmory(onClose);
+    },
+    onDemoRecharge() {
+      // Demo only: no real payment is taken.
+      profile.coins += 500;
+      saveProfile(profile);
+      openArmory(onClose);
+    },
+  });
+}
+const titleOpts = () => ({ coins: profile.coins, weaponName: weapon.name, onArmory: () => openArmory(() => hud.showTitle(best(), startGame, titleOpts())) });
 
 // bullet seen in the kill cam
 const bulletMesh = new THREE.Mesh(
@@ -123,11 +191,48 @@ function resize() {
 // ---------------------------------------------------------------- state
 const P = {};
 const G = { mode: 'title', paused: false, wave: 0, toSpawn: 0, spawnT: 0, breakT: 0, timeScale: 1, time: 0, boltIn: -1, packAngle: 0 };
+const PK = { active: false, timeLeft: 0, aiScore: 0, aiKills: 0, nextShot: 0 };
+const PK_DURATION = 120;
+function updatePK(dt) {
+  if (!PK.active) return;
+  PK.timeLeft -= dt;
+  hud.setPK({ timeLeft: PK.timeLeft, myScore: P.score, myKills: P.kills, aiScore: PK.aiScore, aiKills: PK.aiKills });
+  if (PK.timeLeft <= 0) { endPK(); return; }
+  if ((PK.nextShot -= dt) > 0) return;
+  PK.nextShot = 7 + Math.random() * 5; // AI fires every 7-12 s
+  const targets = pack.alive.filter((a) => a.state !== 'emerge');
+  const pan = (Math.random() - 0.5) * 1.2;
+  if (!targets.length || Math.random() > 0.72) {
+    audio.enemyShot(160 + Math.random() * 80, pan, { near: false });
+    hud.feed('AI 狙击手开枪了 · 未命中', 'hit');
+    return;
+  }
+  const agent = targets[Math.floor(Math.random() * targets.length)];
+  const dist = agent.position.distanceTo(eye);
+  audio.enemyShot(dist, panOf(agent.position), { near: true });
+  const head = Math.random() < 0.25;
+  const pts = 100 + (head ? 150 : 0) + Math.round(dist * 0.6);
+  if (agent.damage(head ? 'head' : 'chest', new V3(0, 0, 1))) {
+    PK.aiKills++;
+    PK.aiScore += pts;
+    hud.feed(`AI 狙击手${head ? '爆头' : ''}击杀${agent.kind === 'soldier' ? '日军' : '狼'} · ${dist.toFixed(0)} 米 <b>+${pts}</b>`, 'hit');
+  }
+}
+function endPK() {
+  if (!PK.active) return;
+  PK.active = false;
+  hud.showPK(false);
+  const win = P.score > PK.aiScore, draw = P.score === PK.aiScore;
+  if (win) { profile.stats.pkWins++; saveProfile(profile); }
+  earnCoins(win ? 200 : draw ? 100 : 50, win ? 'PK 胜利奖励' : draw ? 'PK 平局奖励' : 'PK 参与奖励');
+  checkTasks();
+  gameOver(`PK ${win ? '胜利 🏆' : draw ? '平局' : '惜败'}：你 ${P.score} 分（击杀 ${P.kills}） vs AI 狙击手 ${PK.aiScore} 分（击杀 ${PK.aiKills}）`);
+}
 function resetPlayer() {
   Object.assign(P, {
     yaw: 0, pitch: -0.025, lookVX: 0, lookVY: 0, scoped: false, zoomI: 1, fov: HIP_FOV,
     breath: 1, holding: false, shift: false, exhausted: 0, swayAmp: 0.004,
-    mag: 5, chambered: true, health: 100, score: 0, kills: 0, headshots: 0, shots: 0, hits: 0, longest: 0,
+    mag: weapon.mag, chambered: true, health: 100, score: 0, kills: 0, headshots: 0, shots: 0, hits: 0, longest: 0,
     punch: 0, punchV: 0, shake: 0, range: 0, rangeT: 0,
   });
 }
@@ -304,7 +409,7 @@ function fire() {
 }
 
 function reload() {
-  if (touchMode || !canAct() || kc.active || rifle.busy || P.mag >= 5) return;
+  if (touchMode || !canAct() || kc.active || rifle.busy || P.mag >= weapon.mag) return;
   setScoped(false);
   rifle.reload();
   audio.play('boltUp', { gain: 0.6 });
@@ -315,7 +420,7 @@ function onHit(b, hit) {
   const agent = hit.agent, dist = b.pos.distanceTo(b.origin);
   const dir = b.vel.clone().normalize();
   const wasMoving = agent.anim.speed > 1.5;
-  const killed = agent.damage(hit.zone, dir);
+  const killed = agent.damage(hit.zone, dir, weapon.damage);
   const soldier = agent.kind === 'soldier';
   P.hits++;
   particles.blood(b.pos, dir, killed ? 70 : 40, kc.active ? 26 : 8);
@@ -329,6 +434,12 @@ function onHit(b, hit) {
     P.longest = Math.max(P.longest, dist);
     const pts = 100 + (head ? 150 : hit.zone === 'chest' ? 50 : 0) + Math.round(dist * 0.6) + (wasMoving ? 60 : 0);
     P.score += pts;
+    profile.stats.kills++;
+    if (head) profile.stats.headshots++;
+    if (dist >= 150) profile.stats.longshots++;
+    saveProfile(profile);
+    earnCoins(10 + (head ? 15 : 0));
+    checkTasks();
     hud.feed(`${head ? '爆头击杀' : ZONE_NAME[hit.zone] + '击杀'} · ${soldier ? '日军' : '狼'} · ${dist.toFixed(0)} 米${wasMoving ? ' · 移动目标' : ''} <b>+${pts}</b>`, head ? 'head' : 'kill');
     const chest = agent.zones[4].world.clone();
     after(0.5, () => decals.add('blood', chest, 1.1 + Math.random() * 0.4, { grow: 5 }));
@@ -429,6 +540,7 @@ function startWave(n) {
   G.squadAngle = clamp(G.packAngle + (G.packAngle > 0 ? -1 : 1) * (0.45 + R() * 0.3), -0.85, 0.85);
   G.firstWolf = G.firstSoldier = true;
   pack.clearDead();
+  profile.stats.wave = Math.max(profile.stats.wave, n); saveProfile(profile); checkTasks();
   hud.showBanner(`第 ${n} 波`, n === 1 ? '狼群与日军从林线里出现了' : `${G.spawnW} 只狼 · ${G.spawnS} 名日军正在逼近`);
 }
 function updateWaves(dt) {
@@ -446,6 +558,10 @@ function updateWaves(dt) {
       G.breakT = 6;
       const bonus = 200 * G.wave;
       P.score += bonus;
+      profile.stats.wave = Math.max(profile.stats.wave, G.wave);
+      saveProfile(profile);
+      earnCoins(50 * G.wave, `第 ${G.wave} 波肃清奖励`);
+      checkTasks();
       P.health = Math.min(100, P.health + 20);
       hud.showBanner(`第 ${G.wave} 波 · 肃清`, `奖励 +${bonus} · 体力恢复`);
       G.waveCleared = true;
@@ -530,8 +646,8 @@ pack.agents.forEach((ag) => {
 
 // ---------------------------------------------------------------- flow
 const BEST_KEY = 'sniperwolf.best';
-const best = () => Number(localStorage.getItem(BEST_KEY) || 0);
-function startGame(pointerType) {
+const best = () => { try { return Number(localStorage.getItem(BEST_KEY) || 0); } catch { return 0; } };
+function startGame(pointerType, mode = 'normal') {
   if (G.mode === 'title' && pointerType && !params.has('touch')) {
     touchMode = pointerType === 'touch' || pointerType === 'pen' || !canvas.requestPointerLock;
     hud.setTouch(touchMode);
@@ -551,25 +667,35 @@ function startGame(pointerType) {
   pack.reset(); ballistics.clear(); particles.clear(); decals.clear();
   endKillcam();
   G.mode = 'playing'; G.wave = 0; G.breakT = 2.5; G.timeScale = 1; G.boltIn = -1;
+  applyWeapon();
+  P.mag = weapon.mag;
+  PK.active = mode === 'pk';
+  PK.timeLeft = PK_DURATION; PK.aiScore = 0; PK.aiKills = 0; PK.nextShot = 8;
+  hud.showPK(PK.active);
+  if (PK.active) hud.setPK({ timeLeft: PK.timeLeft, myScore: 0, myKills: 0, aiScore: 0, aiKills: 0 });
   hud.hideTitle(); hud.hideGameOver(); setPaused(!touchMode && !MANUAL && !locked()); hud.playing(true);
-  hud.setHint(touchMode ? '左摇杆移动 · 右手瞄准' : '右键开镜 · 滚轮变倍 · Shift 屏息');
+  hud.setHint(PK.active ? `PK 模式：${PK_DURATION} 秒内分数超过 AI 狙击手！` : touchMode ? '左摇杆移动 · 右手瞄准' : '右键开镜 · 滚轮变倍 · Shift 屏息');
   clearTimeout(G.hintTimer);
   G.hintTimer = setTimeout(() => { if (P.mag > 0) hud.setHint(''); }, 6000);
   relock();
 }
-function gameOver() {
+function gameOver(pkText = '') {
+  if (PK.active && !pkText) pkText = `PK 惜败（碉堡失守）：你 ${P.score} 分 vs AI 狙击手 ${PK.aiScore} 分`;
+  PK.active = false;
+  hud.showPK(false);
   G.mode = 'over';
   pending.length = 0;
   clearInput();
   endKillcam();
   G.timeScale = 0.35;
   const prev = best(), newBest = P.score > prev;
-  if (newBest) localStorage.setItem(BEST_KEY, String(P.score));
+  if (newBest) { try { localStorage.setItem(BEST_KEY, String(P.score)); } catch { /* file preview may block storage */ } }
   if (document.pointerLockElement) document.exitPointerLock();
   hud.playing(false);
-  setTimeout(() => hud.showGameOver({ ...P, wave: G.wave, newBest }, startGame), 900);
+  setTimeout(() => hud.showGameOver({ ...P, wave: G.wave, newBest, pk: pkText }, startGame, { coins: profile.coins, onArmory: () => openArmory(() => hud.showGameOver({ ...P, wave: G.wave, newBest, pk: pkText }, startGame, { coins: profile.coins, onArmory: () => openArmory() })) }), 900);
 }
-hud.showTitle(best(), startGame);
+applyWeapon();
+hud.showTitle(best(), startGame, titleOpts());
 
 // ---------------------------------------------------------------- rangefinder
 function measureRange(origin, dir) {
@@ -618,7 +744,7 @@ function tick(rdt) {
   P.holding = scoped && P.shift && P.breath > 0 && P.exhausted <= 0;
   if (P.holding) { P.breath -= rdt / 5; if (P.breath <= 0) { P.breath = 0; P.exhausted = 2.5; } }
   else { P.breath = Math.min(1, P.breath + rdt / 3.2); P.exhausted -= rdt; }
-  const swayTarget = (scoped ? 0.0024 : 0.004) * (P.holding ? 0.1 : 1) * (P.exhausted > 0 ? 2.4 : 1) * (P.health < 35 ? 1.5 : 1);
+  const swayTarget = (scoped ? 0.0024 : 0.004) * weapon.sway * (P.holding ? 0.1 : 1) * (P.exhausted > 0 ? 2.4 : 1) * (P.health < 35 ? 1.5 : 1);
   P.swayAmp = damp(P.swayAmp, swayTarget, P.holding ? 3 : 1.5, rdt);
   const t = G.time, A = P.swayAmp;
   const swayX = A * (Math.sin(t * 0.63) * 0.6 + Math.sin(t * 1.37 + 1.2) * 0.3 + Math.sin(t * 2.9) * 0.1);
@@ -652,7 +778,7 @@ function tick(rdt) {
     audio.play(e, { gain: 0.7 });
     if (e === 'boltBack') audio.play('casing', { gain: 0.45, when: 0.38, pan: 0.25, rate: 0.9 + Math.random() * 0.2 });
     if (e === 'boltForward' && P.mag > 0) P.chambered = true;
-    if (e === 'reloadDone') { P.mag = 5; P.chambered = true; hud.setHint(''); }
+    if (e === 'reloadDone') { P.mag = weapon.mag; P.chambered = true; hud.setHint(''); }
   }
   if (G.boltIn >= 0 && (G.boltIn -= rdt) < 0) rifle.cycleBolt();
 
@@ -660,7 +786,7 @@ function tick(rdt) {
   if (dt > 0) {
     if (G.mode === 'playing') {
       advanceEvents(dt);
-      if (G.mode === 'playing') updateWaves(dt);
+      if (G.mode === 'playing') { updateWaves(dt); updatePK(dt); }
     }
     pack.update(dt, eye, hooks);
     ballistics.step(dt);
@@ -722,7 +848,7 @@ function tick(rdt) {
   });
   if (overlay) { hud.setRange(P.range); hud.setBreath(P.breath, P.holding); }
   if (G.mode === 'playing') {
-    hud.setAmmo(P.mag, P.chambered, rifle.busy);
+    hud.setAmmo(P.mag, P.chambered, rifle.busy, weapon.mag);
     hud.setHealth(P.health);
     let w = 0, s = 0;
     for (const a of pack.agents) if (a.alive) a.kind === 'soldier' ? s++ : w++;
@@ -765,7 +891,7 @@ if (params.has('capture') && loadingEl) loadingEl.remove();
 
 // ---------------------------------------------------------------- test hooks
 window.__game = {
-  P, G, pack, camera, renderer, kc, world, ballistics, rifle, scene, audio,
+  P, G, PK, profile, get weapon() { return weapon; }, pack, camera, renderer, kc, world, ballistics, rifle, scene, audio,
   start() { startGame(); },
   aim(yaw, pitch) { P.yaw = clamp(yaw, -YAW_LIMIT, YAW_LIMIT); P.pitch = clamp(pitch, PITCH_MIN, PITCH_MAX); },
   scope(on, zoomI = P.zoomI) { P.scoped = on; P.zoomI = zoomI; syncTouch(); },

@@ -122,9 +122,9 @@ class WolfAgent {
   }
 
   /** Applies a hit; returns true when it kills. */
-  damage(zone, dir) {
+  damage(zone, dir, mult = 1) {
     if (!this.alive) return false;
-    this.hp -= DAMAGE[zone];
+    this.hp -= DAMAGE[zone] * mult;
     if (this.hp <= 0) {
       this.slot = null; this.rearing = false; this.anim.rearPaws = null;
       this.state = 'dead';
@@ -268,16 +268,17 @@ class WolfAgent {
 }
 
 export class WolfPack {
-  constructor(scene, world, { count = 8, resolution = 0.009, shells = 24 } = {}) {
-    this.world = world;
+  constructor(scene, world, { count = 8, resolution = 0.009, shells = 24, defer = false } = {}) {
+    this.world = world; this._scene = scene; this._opts = { resolution, shells };
     this.agents = [];
-    for (let i = 0; i < count; i++) this.agents.push(new WolfAgent(i, scene, world, { resolution, shells }));
+    if (!defer) for (let i = 0; i < count; i++) this.addOne();
     this.frustum = new THREE.Frustum();
     this._m = new THREE.Matrix4();
     this._s = new THREE.Sphere();
     this.ctx = { pack: this.agents, near: [], eye: new V3() };
   }
 
+  addOne() { const a = new WolfAgent(this.agents.length, this._scene, this.world, this._opts); this.agents.push(a); return a; }
   get alive() { return this.agents.filter((a) => a.alive); }
   free() { return this.agents.find((a) => !a.active); }
 

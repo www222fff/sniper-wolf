@@ -224,7 +224,7 @@ export function createRifle(renderer) {
   // poses
   const HIP = { p: new THREE.Vector3(0.24, -0.12, -0.36), r: new THREE.Euler(0.02, 0.02, 0.06) };
   const ADS = { p: new THREE.Vector3(0, 0, -0.035), r: new THREE.Euler(0, 0, 0) };
-  const state = { ads: 0, recoil: 0, recoilV: 0, bolt: -1, reload: -1, swayX: 0, swayY: 0, time: 0, ejected: false };
+  const state = { ads: 0, recoil: 0, recoilV: 0, bolt: -1, reload: -1, swayX: 0, swayY: 0, time: 0, ejected: false, boltTime: 1.05 };
   const tmpE = new THREE.Euler();
 
   function fire() {
@@ -262,9 +262,9 @@ export function createRifle(renderer) {
     // bolt cycle: lift, pull, eject, push, lower
     let boltRot = 0, boltSlide = 0, roll = 0, dip = 0;
     if (state.bolt >= 0) {
-      const t = (state.bolt += dt / 1.05);
+      const t = (state.bolt += dt / state.boltTime);
       const marks = [['boltUp', 0.08], ['boltBack', 0.34], ['boltForward', 0.6], ['boltDown', 0.82]];
-      for (const [name, at] of marks) if (t >= at && t - dt / 1.05 < at) ev.push(name);
+      for (const [name, at] of marks) if (t >= at && t - dt / state.boltTime < at) ev.push(name);
       boltRot = ss(0.05, 0.2, t) * (1 - ss(0.72, 0.88, t)) * 1.45;
       boltSlide = ss(0.22, 0.42, t) * (1 - ss(0.5, 0.68, t)) * 0.085;
       if (t >= 0.42 && !state.ejected) { eject(); state.ejected = true; }
@@ -335,6 +335,7 @@ export function createRifle(renderer) {
       casings.length = 0;
     },
     cycleBolt() { state.bolt = 0; state.ejected = false; },
+    setBoltTime(sec) { state.boltTime = sec; },
     reload() { state.reload = 0; },
     get busy() { return state.bolt >= 0 || state.reload >= 0; },
     update,

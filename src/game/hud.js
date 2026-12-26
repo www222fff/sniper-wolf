@@ -36,6 +36,10 @@ export class HUD {
     this.damage = el('div', 'damage', root);
     this.bars = el('div', 'letterbox', root, '<i></i><i></i><span>击杀回放</span>');
     this.banner = el('div', 'banner', root);
+    this.pkEl = el('div', 'pk-bar', root);
+    this.pkEl.style.display = 'none';
+    this.armory = el('div', 'screen armory', root);
+    this.armory.style.display = 'none';
 
     this.title = el('div', 'screen title', root);
     this.over = el('div', 'screen over', root);
@@ -104,11 +108,14 @@ export class HUD {
     g.fillRect(cx + gap, cy - post / 2, R - gap, post);
     g.fillRect(cx - post / 2, cy + gap, post, R - gap);
     g.fillRect(cx - post / 2, cy - R, post, R - gap);
-    // fine crosshair
-    g.lineWidth = 1.2;
+    // fine crosshair — illuminated red so it never blends into the snow
+    g.strokeStyle = 'rgba(255,45,32,0.95)';
+    g.shadowColor = 'rgba(255,30,20,0.8)'; g.shadowBlur = 4;
+    g.lineWidth = 1.6;
     g.beginPath(); g.moveTo(cx - gap, cy); g.lineTo(cx + gap, cy); g.moveTo(cx, cy - gap); g.lineTo(cx, cy + gap); g.stroke();
-    // mil dots and labels
-    const r = Math.max(1.6, mil * 0.075);
+    // mil dots and labels (red)
+    g.fillStyle = 'rgba(255,45,32,0.95)';
+    const r = Math.max(1.8, mil * 0.085);
     g.font = '11px ui-monospace, Menlo, monospace';
     g.textAlign = 'left'; g.textBaseline = 'middle';
     for (let i = 1; i <= 5; i++) {
@@ -120,9 +127,13 @@ export class HUD {
       if (i * mil < gap) { g.fillRect(cx - mil * 0.18, hy - 0.5, mil * 0.36, 1); }
       if (i % 2 === 0 && i * mil < gap) g.fillText(String(i), cx + mil * 0.35, cy + i * mil);
     }
-    // illuminated centre
-    g.fillStyle = 'rgba(255,40,30,0.9)';
-    g.beginPath(); g.arc(cx, cy, Math.max(1.2, r * 0.7), 0, Math.PI * 2); g.fill();
+    // illuminated centre: bright red dot with a thin ring, visible on white snow
+    g.shadowColor = 'rgba(255,30,20,0.95)'; g.shadowBlur = 8;
+    g.fillStyle = 'rgba(255,35,25,1)';
+    g.beginPath(); g.arc(cx, cy, Math.max(2.2, r * 0.95), 0, Math.PI * 2); g.fill();
+    g.shadowBlur = 0;
+    g.strokeStyle = 'rgba(255,60,45,0.85)'; g.lineWidth = 1.2;
+    g.beginPath(); g.arc(cx, cy, Math.max(5, r * 2.4), 0, Math.PI * 2); g.stroke();
   }
 
   setScope(visible, { fovV, zoom, parallaxX = 0, parallaxY = 0 } = {}) {
@@ -151,14 +162,14 @@ export class HUD {
     if (this.changed('breath', pct)) this.breathBar.style.width = pct + '%';
     this.breathWrap.classList.toggle('holding', holding);
   }
-  setAmmo(mag, chambered, busy) {
-    if (!this.changed('ammo', `${mag}:${chambered}:${busy}:${this.touch}`)) return;
+  setAmmo(mag, chambered, busy, capacity = 5) {
+    if (!this.changed('ammo', `${mag}:${chambered}:${busy}:${this.touch}:${capacity}`)) return;
     if (this.touch) {
       this.ammoEl.innerHTML = `<span class="ammo-infinity">∞</span><span>${busy || !chambered ? '拉栓中…' : '已上膛'}</span>`;
       return;
     }
     let s = '';
-    for (let i = 0; i < 5; i++) s += `<i class="${i < mag ? 'full' : ''}"></i>`;
+    for (let i = 0; i < capacity; i++) s += `<i class="${i < mag ? 'full' : ''}"></i>`;
     this.ammoEl.innerHTML = `<div class="rounds">${s}</div><span>${busy ? '上膛中…' : chambered ? '已上膛' : mag ? '拉栓' : '按 R 装弹'}</span>`;
   }
   setHealth(h) {
@@ -219,7 +230,7 @@ export class HUD {
     buttons.querySelector('[data-action="breath"]').setAttribute('aria-pressed', breath);
   }
 
-  showTitle(best, onStart) {
+  showTitle(best, onStart, opts = {}) {
     this.title.innerHTML = `
       <div class="card">
         <div class="kicker">LONE BUNKER · SNOW NIGHT</div>
@@ -235,17 +246,25 @@ export class HUD {
         </div>
         <p class="tip">子弹有下坠和飞行时间：远距离要抬高瞄准点，移动目标要提前量。镜内刻度为密位（mil），1 mil 在 100 米处约 10 厘米。</p>
         <button class="start">进入碉堡</button>
-        ${best ? `<div class="best">最高分 ${best.toLocaleString()}</div>` : ''}
+        <div class="menu-row">
+          <button class="start alt pk-btn">PK 模式 · 人机对决</button>
+          <button class="start alt armory-btn">枪械库</button>
+        </div>
+        <div class="best">🪙 金币 ${opts.coins ?? 0} · 当前武器 ${opts.weaponName || '莫辛纳甘'}${best ? ` · 最高分 ${best.toLocaleString()}` : ''}</div>
       </div>`;
     this.title.style.display = '';
     const start = this.title.querySelector('.start');
     let pointerType;
     start.onpointerdown = (e) => { pointerType = e.pointerType; };
-    start.onclick = (e) => { e.stopPropagation(); onStart(e.detail ? pointerType : undefined); };
+    start.onclick = (e) => { e.stopPropagation(); onStart(e.detail ? pointerType : undefined, 'normal'); };
+    const pkBtn = this.title.querySelector('.pk-btn');
+    pkBtn.onpointerdown = (e) => { pointerType = e.pointerType; };
+    pkBtn.onclick = (e) => { e.stopPropagation(); onStart(e.detail ? pointerType : undefined, 'pk'); };
+    this.title.querySelector('.armory-btn').onclick = (e) => { e.stopPropagation(); opts.onArmory?.(); };
   }
   hideTitle() { this.title.style.display = 'none'; }
 
-  showGameOver(stats, onRestart) {
+  showGameOver(stats, onRestart, opts = {}) {
     const acc = stats.shots ? Math.round((stats.hits / stats.shots) * 100) : 0;
     this.over.innerHTML = `
       <div class="card">
@@ -259,14 +278,77 @@ export class HUD {
           <div><b>${acc}%</b><span>命中率</span></div>
           <div><b>${stats.longest.toFixed(0)} m</b><span>最远击杀</span></div>
         </div>
+        ${stats.pk ? `<p class="story">${stats.pk}</p>` : ''}
         <button class="start">再守一夜</button>
+        <div class="menu-row">
+          <button class="start alt pk-btn">再来一场 PK</button>
+          <button class="start alt armory-btn">枪械库</button>
+        </div>
+        <div class="best">🪙 金币 ${opts.coins ?? 0}</div>
       </div>`;
     this.over.style.display = 'grid';
-    this.over.querySelector('.start').onclick = (e) => { e.stopPropagation(); onRestart(); };
+    this.over.querySelector('.start').onclick = (e) => { e.stopPropagation(); onRestart(undefined, 'normal'); };
+    this.over.querySelector('.pk-btn').onclick = (e) => { e.stopPropagation(); onRestart(undefined, 'pk'); };
+    this.over.querySelector('.armory-btn').onclick = (e) => { e.stopPropagation(); opts.onArmory?.(); };
   }
   hideGameOver() { this.over.style.display = 'none'; }
   showPause(on) {
     this.pause.style.display = on ? '' : 'none';
     this.root.classList.toggle('paused', on);
   }
+
+  // ---------------------------------------------------------------- PK
+  showPK(on) { this.pkEl.style.display = on ? '' : 'none'; this._pkCache = ''; }
+  setPK({ timeLeft, myScore, myKills, aiScore, aiKills }) {
+    const t = Math.max(0, Math.ceil(timeLeft));
+    const key = `${t}:${myScore}:${aiScore}`;
+    if (this._pkCache === key) return;
+    this._pkCache = key;
+    const lead = myScore === aiScore ? '平局' : myScore > aiScore ? '你领先' : '对手领先';
+    this.pkEl.innerHTML = `<span class="pk-me">你 <b>${myScore}</b> · 击杀 ${myKills}</span>` +
+      `<span class="pk-time">${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}<small>${lead}</small></span>` +
+      `<span class="pk-ai">AI 狙击手 <b>${aiScore}</b> · 击杀 ${aiKills}</span>`;
+  }
+
+  // ---------------------------------------------------------------- armory
+  showArmory(profile, weapons, tasks, handlers) {
+    const stars = (v, max) => '●'.repeat(Math.max(1, Math.round(v / max * 5))) + '○'.repeat(5 - Math.max(1, Math.round(v / max * 5)));
+    const cards = weapons.map((w) => {
+      const owned = profile.owned.includes(w.id);
+      const equipped = profile.equipped === w.id;
+      const afford = profile.coins >= w.price;
+      const btn = equipped ? '<button class="start alt" disabled>使用中</button>'
+        : owned ? `<button class="start alt" data-equip="${w.id}">装备</button>`
+        : `<button class="start alt" data-buy="${w.id}" ${afford ? '' : 'disabled'}>🪙 ${w.price} 解锁</button>`;
+      return `<div class="gun ${equipped ? 'equipped' : ''}">
+        <h4>${w.name}</h4><p>${w.desc}</p>
+        <div class="gun-stats">
+          <span>伤害 ${stars(w.damage, 2)}</span><span>射速 ${stars(1.4 - w.boltTime, 1.1)}</span>
+          <span>弹匣 ${w.mag} 发</span><span>倍镜 ${w.zooms.join('/') }×</span>
+          <span>初速 ${w.velocity} m/s</span>
+        </div>${btn}</div>`;
+    }).join('');
+    const taskRows = tasks.map((t) => {
+      const cur = Math.min(profile.stats[t.stat] || 0, t.goal);
+      const done = profile.claimed.includes(t.id);
+      return `<div class="task ${done ? 'done' : ''}"><span>${done ? '✅' : '🎯'} ${t.name}</span><span>${cur}/${t.goal} · 奖励 🪙${t.reward}</span></div>`;
+    }).join('');
+    this.armory.innerHTML = `<div class="card armory-card">
+      <div class="kicker">ARSENAL</div><h2>枪械库</h2>
+      <div class="best">🪙 金币 ${profile.coins} · 击杀 +10 · 爆头额外 +15 · 过波次有奖励</div>
+      <div class="guns">${cards}</div>
+      <h3 class="armory-sub">任务</h3><div class="tasks">${taskRows}</div>
+      <div class="menu-row">
+        <button class="start alt demo-pay">演示充值 +500 金币（不真付）</button>
+        <button class="start close-armory">返回</button>
+      </div>
+      <p class="tip">演示充值仅供体验解锁流程，不接真实支付。</p>
+    </div>`;
+    this.armory.style.display = 'grid';
+    this.armory.querySelector('.close-armory').onclick = (e) => { e.stopPropagation(); this.hideArmory(); handlers.onClose?.(); };
+    this.armory.querySelector('.demo-pay').onclick = (e) => { e.stopPropagation(); handlers.onDemoRecharge(); };
+    this.armory.querySelectorAll('[data-buy]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); handlers.onBuy(b.dataset.buy); });
+    this.armory.querySelectorAll('[data-equip]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); handlers.onEquip(b.dataset.equip); });
+  }
+  hideArmory() { this.armory.style.display = 'none'; }
 }

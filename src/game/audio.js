@@ -241,7 +241,7 @@ export class GameAudio {
       }),
     };
     this.shouts = {};
-    for (const w of ['totsugeki', 'ute', 'banzai', 'susume']) {
+    for (const w of (location.protocol === 'file:' ? [] : ['totsugeki', 'ute', 'banzai', 'susume'])) {
       this.shouts[w] = [];
       for (const v of ['eddy', 'reed', 'rocko']) {
         fetch(`${import.meta.env.BASE_URL}sfx/${w}_${v}.mp3`).then((r) => {

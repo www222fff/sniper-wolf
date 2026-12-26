@@ -103,9 +103,9 @@ class SoldierAgent {
     return best;
   }
 
-  damage(zone, dir) {
+  damage(zone, dir, mult = 1) {
     if (!this.alive) return false;
-    this.hp -= DAMAGE[zone];
+    this.hp -= DAMAGE[zone] * mult;
     if (this.hp <= 0) {
       this.slot = null;
       this.state = 'dead';
@@ -263,15 +263,16 @@ class SoldierAgent {
 }
 
 export class SoldierSquad {
-  constructor(scene, world, { count = 6 } = {}) {
-    this.world = world;
+  constructor(scene, world, { count = 6, defer = false } = {}) {
+    this.world = world; this._scene = scene;
     this.agents = [];
-    for (let i = 0; i < count; i++) this.agents.push(new SoldierAgent(i, scene, world));
+    if (!defer) for (let i = 0; i < count; i++) this.addOne();
     this.frustum = new THREE.Frustum();
     this._m = new THREE.Matrix4();
     this._s = new THREE.Sphere();
   }
 
+  addOne() { const a = new SoldierAgent(this.agents.length, this._scene, this.world); this.agents.push(a); return a; }
   free() { return this.agents.find((a) => !a.active); }
 
   update(dt, ctx) { for (const a of this.agents) a.update(dt, ctx); }

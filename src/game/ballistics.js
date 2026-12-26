@@ -16,11 +16,11 @@ function stepState(p, v, dt) {
 }
 
 /** Elevation (rad) above the line of sight that brings the bullet back onto it at `range`. */
-function zeroAngle(range) {
+function zeroAngle(range, velocity = MUZZLE_VELOCITY) {
   let lo = 0, hi = 0.01;
   for (let it = 0; it < 40; it++) {
     const th = (lo + hi) / 2;
-    const p = new V3(), v = new V3(0, Math.sin(th), -Math.cos(th)).multiplyScalar(MUZZLE_VELOCITY);
+    const p = new V3(), v = new V3(0, Math.sin(th), -Math.cos(th)).multiplyScalar(velocity);
     while (-p.z < range) stepState(p, v, SUBSTEP);
     if (p.y < 0) lo = th; else hi = th;
   }
@@ -34,13 +34,21 @@ export class Ballistics {
     this.onHit = onHit;
     this.onGround = onGround;
     this.bullets = [];
+    this.velocity = MUZZLE_VELOCITY;
     this.zero = zeroAngle(100);
     this._a = new V3();
   }
 
+  /** Switch rifle: muzzle velocity drives drop / flight time; re-zero at 100 m. */
+  setWeapon({ velocity } = {}) {
+    if (!velocity || velocity === this.velocity) return;
+    this.velocity = velocity;
+    this.zero = zeroAngle(100, velocity);
+  }
+
   launchVelocity(dir) {
     const right = new V3().crossVectors(dir, new V3(0, 1, 0)).normalize();
-    return dir.clone().applyAxisAngle(right, this.zero).multiplyScalar(MUZZLE_VELOCITY);
+    return dir.clone().applyAxisAngle(right, this.zero).multiplyScalar(this.velocity);
   }
 
   fire(origin, dir) {
